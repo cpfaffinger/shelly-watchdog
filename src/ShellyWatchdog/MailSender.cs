@@ -1,3 +1,4 @@
+using MailKit;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using MimeKit;
@@ -43,7 +44,7 @@ public sealed class MailSender
         {
             await client.AuthenticateAsync(_o.Username, _o.Password ?? "", ct);
         }
-        await client.SendAsync(msg, ct);
+        await client.SendAsync(new SendRequest(msg), ct); // MailKit 5: Versand ueber SendRequest
         await client.DisconnectAsync(true, ct);
     }
 
