@@ -1,9 +1,9 @@
 name: Build & Release
 
-# - Pull Request: nur bauen (Artefakt zum Testen, kein Release)
-# - Push auf main: bauen, Version hochzaehlen, GitHub-Release mit ZIP anlegen
-# Version = Inhalt der Datei VERSION (Major.Minor) + fortlaufender Patch aus den vorhandenen Tags.
-# Fuer 1.1.x oder 2.0.x einfach VERSION aendern, der Patch beginnt dann wieder bei 0.
+# - Pull request: build only (artifact for testing, no release)
+# - Push to main: build, bump the version, create a GitHub release with the setup and the MSI
+# Version = contents of the VERSION file (Major.Minor) + a running patch number derived from the existing tags.
+# For 1.1.x or 2.0.x simply change VERSION; the patch number then starts at 0 again.
 
 on:
   push:
@@ -28,19 +28,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # alle Tags fuer die Versionsberechnung
+          fetch-depth: 0   # all tags for the version calculation
 
       - name: .NET SDK
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
 
-      - name: Version bestimmen
+      - name: Determine version
         id: ver
         shell: pwsh
         run: |
           $base = (Get-Content VERSION -Raw).Trim()
-          if ($base -notmatch '^\d+\.\d+$') { throw "VERSION muss Major.Minor sein, z. B. 1.0 (ist: '$base')" }
+          if ($base -notmatch '^\d+\.\d+$') { throw "VERSION must be Major.Minor, e.g. 1.0 (is: '$base')" }
 
           $max = -1
           foreach ($t in (git tag --list "v$base.*")) {
@@ -56,41 +56,25 @@ jobs:
           "release=$isRelease"   >> $env:GITHUB_OUTPUT
           Write-Host "Version: $version (Release: $isRelease)"
 
-      - name: Publish
+      # Publishes service and control app, then builds the MSI and the setup .exe into out/dist
+      - name: Build installer
         shell: pwsh
-        run: >
-          dotnet publish src/ShellyWatchdog/ShellyWatchdog.csproj
-          -c Release
-          -o out/ShellyWatchdog/publish
-          -p:Version=${{ steps.ver.outputs.version }}
+        run: ./scripts/build-installer.ps1 -Version '${{ steps.ver.outputs.version }}'
 
-      - name: Paket schnueren
-        id: pkg
-        shell: pwsh
-        run: |
-          $v   = '${{ steps.ver.outputs.version }}'
-          $dir = 'out/ShellyWatchdog'
-          Copy-Item scripts/install.ps1, scripts/uninstall.ps1, README.md -Destination $dir
-          # Debug-Symbole nicht mitliefern
-          Get-ChildItem "$dir/publish" -Filter *.pdb | Remove-Item
-          $zip = "ShellyWatchdog-$v-win-x64.zip"
-          Compress-Archive -Path "$dir/*" -DestinationPath $zip
-          "zip=$zip" >> $env:GITHUB_OUTPUT
-
-      - name: Artefakt hochladen
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ShellyWatchdog-${{ steps.ver.outputs.version }}
-          path: ${{ steps.pkg.outputs.zip }}
+          path: out/dist/*
 
-      - name: GitHub-Release anlegen
+      - name: Create GitHub release
         if: steps.ver.outputs.release == 'True'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = '${{ steps.ver.outputs.version }}'
-          gh release create "v$v" '${{ steps.pkg.outputs.zip }}' `
+          gh release create "v$v" (Get-ChildItem out/dist | ForEach-Object FullName) `
             --target '${{ github.sha }}' `
             --title "ShellyWatchdog $v" `
             --generate-notes

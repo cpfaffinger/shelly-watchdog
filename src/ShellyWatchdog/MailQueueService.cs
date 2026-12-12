@@ -1,53 +1,61 @@
-using Microsoft.Extensions.Options;
-
 namespace ShellyWatchdog;
 
 /// <summary>
-/// Arbeitet die Mail-Warteschlange ab. Schlaegt der Versand fehl (z. B. weil das Internet
-/// noch weg ist), bleiben die Mails liegen und es wird alle RetryIntervalSeconds erneut versucht.
+/// Works through the mail queue. If delivery fails (e.g. because the internet is still down),
+/// the mails stay queued and delivery is retried every RetryIntervalSeconds.
+/// The mail settings are read anew on every pass, so changes from the control app apply immediately.
 /// </summary>
 public sealed class MailQueueService : BackgroundService
 {
     private readonly MailQueue _queue;
-    private readonly MailSender _sender;
-    private readonly MailOptions _o;
+    private readonly SettingsStore _settings;
     private readonly FileLog _file;
     private readonly ILogger<MailQueueService> _logger;
     private bool _failing;
 
-    public MailQueueService(MailQueue queue, MailSender sender, IOptions<MailOptions> options,
-                            FileLog file, ILogger<MailQueueService> logger)
+    public MailQueueService(MailQueue queue, SettingsStore settings, FileLog file, ILogger<MailQueueService> logger)
     {
         _queue = queue;
-        _sender = sender;
-        _o = options.Value;
+        _settings = settings;
         _file = file;
         _logger = logger;
     }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        if (!_o.Enabled)
-        {
-            Log("INFO", "Mailbenachrichtigung ist deaktiviert.");
-            return;
-        }
-        if (!_o.IsConfigured(out var error))
-        {
-            Log("WARN", $"Mailbenachrichtigung ist aktiviert, aber unvollständig konfiguriert ({error}). Es werden keine Mails verschickt.");
-            return;
-        }
-
-        Log("INFO", $"Mailbenachrichtigung aktiv: {_o.Host}:{_o.Port} ({_o.Security}) an {string.Join(", ", _o.To)}. " +
-                    $"In der Warteschlange: {_queue.Count}.");
-
-        var interval = TimeSpan.FromSeconds(Math.Max(10, _o.RetryIntervalSeconds));
+        string? announced = null;
         while (!ct.IsCancellationRequested)
         {
-            await ProcessAsync(ct);
+            var o = _settings.Current.Mail;
+
+            // Log the state once, and again whenever the settings change it
+            string state;
+            var active = false;
+            if (!o.Enabled)
+            {
+                state = "Mail notifications are disabled.";
+            }
+            else if (!o.IsConfigured(out var error))
+            {
+                state = $"Mail notifications are enabled but not fully configured ({error}). No mails will be sent.";
+            }
+            else
+            {
+                state = $"Mail notifications active: {o.Host}:{o.Port} ({o.Security}) to {string.Join(", ", o.To)}.";
+                active = true;
+            }
+            if (state != announced)
+            {
+                Log(active || !o.Enabled ? "INFO" : "WARN", active ? $"{state} In the queue: {_queue.Count}." : state);
+                announced = state;
+                _failing = false;
+            }
+
+            if (active) await ProcessAsync(o, ct);
+
             try
             {
-                await _queue.WaitAsync(interval, ct);
+                await _queue.WaitAsync(TimeSpan.FromSeconds(Math.Max(10, o.RetryIntervalSeconds)), ct);
             }
             catch (OperationCanceledException)
             {
@@ -56,24 +64,24 @@ public sealed class MailQueueService : BackgroundService
         }
     }
 
-    private async Task ProcessAsync(CancellationToken ct)
+    private async Task ProcessAsync(MailOptions o, CancellationToken ct)
     {
         foreach (var item in _queue.Load())
         {
             if (ct.IsCancellationRequested) return;
 
-            if (DateTimeOffset.Now - item.Mail.Created > TimeSpan.FromDays(_o.MaxAgeDays))
+            if (DateTimeOffset.Now - item.Mail.Created > TimeSpan.FromDays(o.MaxAgeDays))
             {
                 _queue.Remove(item.Path);
-                Log("WARN", $"Mail verworfen (älter als {_o.MaxAgeDays} Tage): {item.Mail.Subject}");
+                Log("WARN", $"Mail discarded (older than {o.MaxAgeDays} days): {item.Mail.Subject}");
                 continue;
             }
 
             try
             {
-                await _sender.SendAsync(item.Mail, ct);
+                await MailSender.SendAsync(o, item.Mail, ct);
                 _queue.Remove(item.Path);
-                Log("INFO", $"Mail gesendet: {item.Mail.Subject}");
+                Log("INFO", $"Mail sent: {item.Mail.Subject}");
                 _failing = false;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -82,14 +90,14 @@ public sealed class MailQueueService : BackgroundService
                 item.Mail.LastError = ex.Message;
                 try { _queue.Save(item.Path, item.Mail); } catch { }
 
-                // Nur beim ersten Fehlschlag einer Serie loggen, sonst wird das Log zugemuellt
+                // Only log the first failure of a series, otherwise the log gets flooded
                 if (!_failing)
                 {
-                    Log("WARN", $"Mailversand fehlgeschlagen ({ex.Message}). {_queue.Count} Mail(s) in der Warteschlange, " +
-                                $"neuer Versuch alle {Math.Max(10, _o.RetryIntervalSeconds)} s.");
+                    Log("WARN", $"Mail delivery failed ({ex.Message}). {_queue.Count} mail(s) in the queue, " +
+                                $"retrying every {Math.Max(10, o.RetryIntervalSeconds)} s.");
                     _failing = true;
                 }
-                return; // Server nicht erreichbar: Rest auch nicht versuchen
+                return; // Server unreachable: do not try the rest either
             }
         }
     }

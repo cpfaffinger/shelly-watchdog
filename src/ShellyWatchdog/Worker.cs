@@ -1,159 +1,154 @@
-using System.Globalization;
-using System.Net;
-using System.Net.NetworkInformation;
 using System.Reflection;
 using System.Text;
-using System.Text.Json;
-using Microsoft.Extensions.Options;
 
 namespace ShellyWatchdog;
 
 /// <summary>
-/// Prueft die Internetverbindung und schaltet bei einem bestaetigten Ausfall das Relais
-/// des Shelly aus. Mit OffSeconds > 0 schaltet sich der Shelly ueber seinen eingebauten
-/// Timer selbst wieder ein (wichtig, weil er bei ausgeschaltetem Router nicht erreichbar ist).
-/// Ereignisse werden in die Mail-Warteschlange gelegt und verschickt, sobald das Internet wieder da ist.
+/// Checks the internet connection and switches the Shelly's relay off on a confirmed outage.
+/// With OffSeconds > 0 the Shelly switches itself back on via its built-in timer
+/// (important because it is unreachable while the router is powered off).
+/// Events are put into the mail queue and sent as soon as the internet is back.
+/// Settings are read anew on every pass, so changes from the control app apply immediately.
 /// </summary>
 public sealed class Worker : BackgroundService
 {
-    private static readonly string[] DefaultPingTargets = { "1.1.1.1", "8.8.8.8", "9.9.9.9" };
-    private static readonly string[] DefaultHttpTargets =
-    {
-        "http://www.msftconnecttest.com/connecttest.txt",
-        "http://connectivitycheck.gstatic.com/generate_204"
-    };
+    private static readonly TimeSpan ShellyRefreshInterval = TimeSpan.FromSeconds(60);
 
     private sealed record CycleResult(bool Done, string? Problem, int Gen = 0, int CyclesLastHour = 0);
 
     private readonly ILogger<Worker> _logger;
     private readonly IHostApplicationLifetime _lifetime;
-    private readonly WatchdogOptions _o;
-    private readonly MailOptions _mailOpt;
+    private readonly SettingsStore _settings;
+    private readonly RuntimeFlags _flags;
     private readonly MailQueue _mail;
     private readonly FileLog _file;
-    private readonly string _stateFile;
-    private readonly HttpClient _shelly;
-    private readonly HttpClient _web;
-    private readonly List<(TimeOnly Start, TimeOnly End)> _quietWindows = new();
-    private readonly List<string> _quietWindowErrors = new();
+    private readonly WatchdogState _state;
+    private readonly WorkerSignal _signal;
+    private readonly ConnectivityChecker _net;
+    private readonly CycleHistory _cycles;
 
-    public Worker(ILogger<Worker> logger, IHostApplicationLifetime lifetime,
-                  IOptions<WatchdogOptions> options, IOptions<MailOptions> mailOptions,
-                  MailQueue mail, FileLog file)
+    private ShellyClient? _shelly;
+    private string _shellyKey = "";
+    private bool? _shellyWasReachable;
+    private DateTimeOffset _shellyCheckedAt;
+
+    public Worker(ILogger<Worker> logger, IHostApplicationLifetime lifetime, SettingsStore settings, RuntimeFlags flags,
+                  MailQueue mail, FileLog file, WatchdogState state, WorkerSignal signal,
+                  ConnectivityChecker net, CycleHistory cycles)
     {
         _logger = logger;
         _lifetime = lifetime;
-        _o = options.Value;
-        _mailOpt = mailOptions.Value;
+        _settings = settings;
+        _flags = flags;
         _mail = mail;
         _file = file;
-        _stateFile = Path.Combine(file.DataDirectory, "state.json");
-
-        if (_o.PingTargets.Count == 0) _o.PingTargets.AddRange(DefaultPingTargets);
-        if (_o.HttpTargets.Count == 0) _o.HttpTargets.AddRange(DefaultHttpTargets);
-
-        foreach (var w in _o.QuietWindows)
-        {
-            if (TimeOnly.TryParseExact(w.Start?.Trim(), "H:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var s) &&
-                TimeOnly.TryParseExact(w.End?.Trim(), "H:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var e) &&
-                s != e)
-            {
-                _quietWindows.Add((s, e));
-            }
-            else
-            {
-                _quietWindowErrors.Add($"{w.Start} - {w.End}");
-            }
-        }
-
-        // Shelly: Gen1 nutzt Basic-, Gen2+ Digest-Auth. HttpClientHandler kann beides.
-        var shellyHandler = new HttpClientHandler();
-        if (!string.IsNullOrEmpty(_o.Username))
-        {
-            shellyHandler.Credentials = new NetworkCredential(_o.Username, _o.Password ?? "");
-        }
-        _shelly = new HttpClient(shellyHandler)
-        {
-            BaseAddress = new Uri($"http://{_o.ShellyIP}"),
-            Timeout = TimeSpan.FromSeconds(5)
-        };
-
-        // Internet-Checks: keine Weiterleitungen (Umleitung = Captive Portal = kein echtes Internet)
-        _web = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
-        {
-            Timeout = TimeSpan.FromSeconds(Math.Max(1, _o.HttpTimeoutSeconds))
-        };
+        _state = state;
+        _signal = signal;
+        _net = net;
+        _cycles = cycles;
     }
 
     // ------------------------------------------------------------------
-    // Hauptschleife
+    // Main loop
     // ------------------------------------------------------------------
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        var mode = _o.TestMode ? "TESTMODUS (es wird nie geschaltet)" : "SCHARF";
+        var applied = _settings.Current;
+        var o = applied.Watchdog;
         var version = typeof(Worker).Assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0] ?? "?";
-        Log("INFO", $"Watchdog {version} gestartet: Shelly {_o.ShellyIP}, Relais {_o.SwitchId}, Modus: {mode}");
+        _state.Update(s =>
+        {
+            s.Version = version;
+            s.StartedAt = DateTimeOffset.Now;
+            s.Phase = WatchdogPhase.Starting;
+        });
+
+        Log("INFO", $"Watchdog {version} started: Shelly {o.ShellyIP}, relay {o.SwitchId}, mode: {ModeText(o)}");
         Log("INFO", $"Log: {_file.FilePath}");
-
-        if (_o.OffSeconds <= 0)
-        {
-            Log("WARN", "OffSeconds = 0: Der Shelly bleibt nach dem Ausschalten AUS. Haengt der Router daran, kann ihn der Dienst nicht mehr einschalten!");
-        }
-
-        foreach (var (s, e) in _quietWindows)
-        {
-            Log("INFO", $"Ruhefenster: täglich {s:HH\\:mm} - {e:HH\\:mm} (keine Prüfung, kein Neustart).");
-        }
-        foreach (var bad in _quietWindowErrors)
-        {
-            Log("WARN", $"Ungültiges Ruhefenster ignoriert: \"{bad}\" (Format HH:mm, Start und Ende verschieden).");
-        }
-
-        try
-        {
-            var gen = await GetGenAsync(ct);
-            var on = await GetRelayStateAsync(gen, ct);
-            Log("INFO", $"Shelly gefunden: Gen{gen}, Relais {_o.SwitchId} ist {(on ? "EIN" : "AUS")}.");
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
-        {
-            Log("WARN", $"Shelly {_o.ShellyIP} aktuell nicht erreichbar: {ex.Message}");
-        }
+        foreach (var (level, message) in _settings.StartupNotes) Log(level, message);
+        LogConfiguration(o);
 
         var fails = 0;
-        DateTimeOffset? outageSince = null;   // erster fehlgeschlagener Check
-        DateTimeOffset? lastResetAt = null;   // letzter ausgeloester Neustart in diesem Ausfall
+        DateTimeOffset? outageSince = null;   // first failed check
+        DateTimeOffset? lastResetAt = null;   // last restart triggered during this outage
         var resetsInOutage = 0;
-        var problemNotified = false;          // Problem-Mail nur einmal pro Ausfall
+        var outageConfirmed = false;
+        var problemNotified = false;          // only one problem mail per outage
+        var inQuietWindow = false;
 
         try
         {
+            await RefreshShellyAsync(o, announce: true, ct);
+
             while (!ct.IsCancellationRequested)
             {
-                // Ruhefenster: nichts pruefen, nichts zaehlen, nichts schalten
-                if (TryGetQuietWindowEnd(DateTime.Now, out var quietEnd))
+                var settings = _settings.Current;
+                o = settings.Watchdog;
+                var mailOpt = settings.Mail;
+                if (!ReferenceEquals(settings, applied))
                 {
-                    Log("INFO", $"Ruhefenster aktiv bis {quietEnd:HH:mm}: keine Prüfung, kein Neustart.");
+                    applied = settings;
+                    Log("INFO", $"Settings changed, now: Shelly {o.ShellyIP}, relay {o.SwitchId}, mode: {ModeText(o)}");
+                    LogConfiguration(o);
+                    await RefreshShellyAsync(o, announce: true, ct);
+                }
+
+                // The power was cut from the control app: do not mistake the reboot for an outage
+                if (_signal.TakeManualCycle())
+                {
+                    Log("INFO", $"Power was switched from the control app. Waiting {o.BootWaitSeconds} s for the router to restart ...");
+                    fails = 0;
+                    await BootWaitAsync(o, ct);
+                    continue;
+                }
+
+                // Quiet window: check nothing, count nothing, switch nothing
+                if (TryGetQuietWindowEnd(o, DateTime.Now, out var quietEnd))
+                {
+                    if (!inQuietWindow)
+                    {
+                        Log("INFO", $"Quiet window active until {quietEnd:HH:mm}: no checks, no restart.");
+                        inQuietWindow = true;
+                    }
                     fails = 0;
                     outageSince = null;
                     lastResetAt = null;
                     resetsInOutage = 0;
+                    outageConfirmed = false;
                     problemNotified = false;
+                    _state.Update(s =>
+                    {
+                        s.Phase = WatchdogPhase.QuietWindow;
+                        s.QuietUntil = quietEnd;
+                        s.NextCheckAt = quietEnd;
+                        s.ConsecutiveFailures = 0;
+                        s.OutageSince = null;
+                        s.LastResetAt = null;
+                        s.ResetsInOutage = 0;
+                        s.LastProblem = null;
+                    });
 
-                    if (_o.Once) break;
+                    if (_flags.Once) break;
 
                     var remaining = quietEnd - DateTime.Now;
-                    if (remaining > TimeSpan.Zero) await Task.Delay(remaining, ct);
-                    Log("INFO", "Ruhefenster beendet, Überwachung läuft wieder.");
+                    if (remaining > TimeSpan.Zero) await _signal.WaitAsync(remaining, ct);
                     continue;
                 }
+                if (inQuietWindow)
+                {
+                    inQuietWindow = false;
+                    Log("INFO", "Quiet window ended, monitoring resumed.");
+                }
 
-                if (await TestInternetAsync(ct))
+                var online = !SimulatedOutage(o) && await _net.IsOnlineAsync(o, _logger, ct);
+                var checkedAt = DateTimeOffset.Now;
+
+                if (online)
                 {
                     if (fails > 0 || lastResetAt != null)
                     {
-                        Log("INFO", "Internet wieder erreichbar.");
+                        Log("INFO", "Internet reachable again.");
                     }
                     else
                     {
@@ -162,88 +157,165 @@ public sealed class Worker : BackgroundService
 
                     if (lastResetAt != null && outageSince != null)
                     {
-                        var back = DateTimeOffset.Now;
-                        Log("INFO", $"Ausfall dauerte {FormatDuration(back - outageSince.Value)}.");
-                        if (_mailOpt.NotifyOnRecovery)
+                        Log("INFO", $"Outage lasted {FormatDuration(checkedAt - outageSince.Value)}.");
+                        if (mailOpt.NotifyOnRecovery)
                         {
-                            QueueMail("Internet wieder erreichbar",
-                                RecoveryBody(outageSince.Value, lastResetAt.Value, back, resetsInOutage));
+                            QueueMail(o, mailOpt, "Internet reachable again",
+                                RecoveryBody(outageSince.Value, lastResetAt.Value, checkedAt, resetsInOutage));
                         }
                     }
 
-                    // Wartende Mails sofort losschicken
+                    // Send waiting mails right away
                     if (fails > 0 || lastResetAt != null) _mail.Trigger();
 
                     fails = 0;
                     outageSince = null;
                     lastResetAt = null;
                     resetsInOutage = 0;
+                    outageConfirmed = false;
                     problemNotified = false;
                 }
                 else
                 {
-                    outageSince ??= DateTimeOffset.Now;
+                    outageSince ??= checkedAt;
                     fails++;
-                    Log("WARN", $"Internet-Prüfung fehlgeschlagen ({fails}/{_o.FailThreshold}).");
+                    Log("WARN", $"Internet check failed ({fails}/{o.FailThreshold}).");
                 }
 
-                if (fails >= _o.FailThreshold)
+                _state.Update(s =>
                 {
-                    Log("ERROR", "Internetausfall bestätigt.");
-                    var result = await PowerCycleAsync(ct);
+                    s.Phase = online ? WatchdogPhase.Online : outageConfirmed ? WatchdogPhase.Outage : WatchdogPhase.Failing;
+                    s.LastCheckAt = checkedAt;
+                    s.LastCheckOk = online;
+                    if (online)
+                    {
+                        s.LastOnlineAt = checkedAt;
+                        s.LastProblem = null;
+                    }
+                    s.ConsecutiveFailures = fails;
+                    s.OutageSince = outageSince;
+                    s.LastResetAt = lastResetAt;
+                    s.ResetsInOutage = resetsInOutage;
+                    s.QuietUntil = null;
+                    s.BootWaitUntil = null;
+                });
+
+                if (online && checkedAt - _shellyCheckedAt >= ShellyRefreshInterval)
+                {
+                    await RefreshShellyAsync(o, announce: false, ct);
+                }
+
+                if (fails >= o.FailThreshold)
+                {
+                    Log("ERROR", "Internet outage confirmed.");
+                    outageConfirmed = true;
+                    var result = await PowerCycleAsync(o, ct);
                     fails = 0;
 
                     if (result.Done)
                     {
                         lastResetAt = DateTimeOffset.Now;
                         resetsInOutage++;
-                        if (_mailOpt.NotifyOnReset)
+                        if (mailOpt.NotifyOnReset)
                         {
-                            QueueMail("Router-Neustart ausgelöst",
-                                ResetBody(outageSince ?? lastResetAt.Value, lastResetAt.Value, result));
+                            QueueMail(o, mailOpt, "Router restart triggered",
+                                ResetBody(o, outageSince ?? lastResetAt.Value, lastResetAt.Value, result));
                         }
                     }
-                    else if (result.Problem != null && !problemNotified && _mailOpt.NotifyOnProblem)
+                    else if (result.Problem != null && !problemNotified && mailOpt.NotifyOnProblem)
                     {
-                        QueueMail("Problem: Router-Neustart nicht möglich",
-                            ProblemBody(outageSince ?? DateTimeOffset.Now, result.Problem));
+                        QueueMail(o, mailOpt, "Problem: router restart not possible",
+                            ProblemBody(o, outageSince ?? DateTimeOffset.Now, result.Problem));
                         problemNotified = true;
                     }
 
-                    if (_o.Once) break;
-
-                    if (result.Done && !_o.TestMode)
+                    _state.Update(s =>
                     {
-                        Log("INFO", $"Warte {_o.BootWaitSeconds} s auf den Neustart des Routers ...");
-                        await Task.Delay(TimeSpan.FromSeconds(_o.BootWaitSeconds), ct);
+                        s.Phase = WatchdogPhase.Outage;
+                        s.ConsecutiveFailures = 0;
+                        s.LastResetAt = lastResetAt;
+                        s.ResetsInOutage = resetsInOutage;
+                        s.LastProblem = result.Problem;
+                    });
+
+                    if (_flags.Once) break;
+
+                    if (result.Done && !o.TestMode)
+                    {
+                        Log("INFO", $"Waiting {o.BootWaitSeconds} s for the router to restart ...");
+                        await BootWaitAsync(o, ct);
                         continue;
                     }
                 }
 
-                if (_o.Once && fails == 0) break;
+                if (_flags.Once && fails == 0) break;
 
-                var wait = fails > 0 ? _o.RetryIntervalSeconds : _o.CheckIntervalSeconds;
-                await Task.Delay(TimeSpan.FromSeconds(wait), ct);
+                var wait = TimeSpan.FromSeconds(Math.Max(1, fails > 0 ? o.RetryIntervalSeconds : o.CheckIntervalSeconds));
+                _state.Update(s => s.NextCheckAt = DateTimeOffset.Now + wait);
+                await _signal.WaitAsync(wait, ct);
             }
 
-            if (_o.Once) await WaitForMailQueueAsync(ct);
+            if (_flags.Once) await WaitForMailQueueAsync(ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            // Dienst wird gestoppt
+            // Service is being stopped
         }
 
-        Log("INFO", "Watchdog beendet.");
+        Log("INFO", "Watchdog stopped.");
 
-        if (_o.Once) _lifetime.StopApplication();
+        if (_flags.Once) _lifetime.StopApplication();
     }
 
-    /// <summary>Im --once-Modus kurz warten, damit eingereihte Mails noch rausgehen.</summary>
+    private static string ModeText(WatchdogOptions o) => o.TestMode ? "TEST MODE (never switches)" : "LIVE";
+
+    private bool SimulatedOutage(WatchdogOptions o)
+    {
+        if (!o.SimulateOutage) return false;
+        Log("TEST", "Simulating an outage (SimulateOutage).");
+        return true;
+    }
+
+    private void LogConfiguration(WatchdogOptions o)
+    {
+        if (o.OffSeconds <= 0)
+        {
+            Log("WARN", "OffSeconds = 0: the Shelly stays OFF after being switched off. If the router is plugged into it, the service cannot switch it back on!");
+        }
+        foreach (var w in o.QuietWindows)
+        {
+            if (w.TryParse(out var s, out var e))
+            {
+                Log("INFO", $"Quiet window: daily {s:HH\\:mm} - {e:HH\\:mm} (no checks, no restart).");
+            }
+            else
+            {
+                Log("WARN", $"Invalid quiet window ignored: \"{w}\" (format HH:mm, start and end must differ).");
+            }
+        }
+    }
+
+    /// <summary>After the power was cut the router needs time to boot. Not interrupted by settings changes.</summary>
+    private async Task BootWaitAsync(WatchdogOptions o, CancellationToken ct)
+    {
+        var wait = TimeSpan.FromSeconds(Math.Max(0, o.BootWaitSeconds));
+        var until = DateTimeOffset.Now + wait;
+        _state.Update(s =>
+        {
+            s.Phase = WatchdogPhase.WaitingForRouter;
+            s.BootWaitUntil = until;
+            s.NextCheckAt = until;
+        });
+        await Task.Delay(wait, ct);
+        _signal.TakeManualCycle(); // a second click during the wait needs no second wait
+    }
+
+    /// <summary>In --once mode, wait briefly so queued mails still get sent.</summary>
     private async Task WaitForMailQueueAsync(CancellationToken ct)
     {
         if (!_mail.Enabled || _mail.Count == 0) return;
 
-        Log("INFO", "Warte bis zu 60 s auf den Mailversand ...");
+        Log("INFO", "Waiting up to 60 s for mail delivery ...");
         _mail.Trigger();
         for (var i = 0; i < 60 && _mail.Count > 0; i++)
         {
@@ -251,18 +323,18 @@ public sealed class Worker : BackgroundService
         }
         if (_mail.Count > 0)
         {
-            Log("WARN", $"{_mail.Count} Mail(s) noch in der Warteschlange. Sie werden beim nächsten Start verschickt.");
+            Log("WARN", $"{_mail.Count} mail(s) still in the queue. They will be sent on the next start.");
         }
     }
 
-    /// <summary>Liegt "now" in einem Ruhefenster? Dann liefert end das Ende dieses Fensters.</summary>
-    private bool TryGetQuietWindowEnd(DateTime now, out DateTime end)
+    /// <summary>Is "now" inside a quiet window? If so, end is set to the end of that window.</summary>
+    private static bool TryGetQuietWindowEnd(WatchdogOptions o, DateTime now, out DateTime end)
     {
         var t = TimeOnly.FromDateTime(now);
-        foreach (var (s, e) in _quietWindows)
+        foreach (var w in o.QuietWindows)
         {
-            // IsBetween: Start inklusive, Ende exklusiv, funktioniert auch ueber Mitternacht
-            if (t.IsBetween(s, e))
+            // IsBetween: start inclusive, end exclusive, also works across midnight
+            if (w.TryParse(out var s, out var e) && t.IsBetween(s, e))
             {
                 end = now.Date + e.ToTimeSpan();
                 if (end <= now) end = end.AddDays(1);
@@ -274,255 +346,196 @@ public sealed class Worker : BackgroundService
     }
 
     // ------------------------------------------------------------------
-    // Internet-Pruefung
-    // ------------------------------------------------------------------
-    private async Task<bool> TestInternetAsync(CancellationToken ct)
-    {
-        if (_o.SimulateOutage)
-        {
-            Log("TEST", "Ausfall wird simuliert (SimulateOutage).");
-            return false;
-        }
-
-        foreach (var target in _o.PingTargets)
-        {
-            if (await PingAsync(target)) { _logger.LogDebug("Ping {Target} OK", target); return true; }
-            _logger.LogDebug("Ping {Target} fehlgeschlagen", target);
-        }
-
-        foreach (var url in _o.HttpTargets)
-        {
-            if (await HttpOkAsync(url, ct)) { _logger.LogDebug("HTTP {Url} OK", url); return true; }
-            _logger.LogDebug("HTTP {Url} fehlgeschlagen", url);
-        }
-
-        return false;
-    }
-
-    private async Task<bool> PingAsync(string host)
-    {
-        try
-        {
-            using var ping = new Ping();
-            var reply = await ping.SendPingAsync(host, _o.PingTimeoutMs);
-            return reply.Status == IPStatus.Success;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private async Task<bool> HttpOkAsync(string url, CancellationToken ct)
-    {
-        try
-        {
-            using var resp = await _web.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-            return resp.StatusCode is HttpStatusCode.OK or HttpStatusCode.NoContent;
-        }
-        catch (Exception) when (!ct.IsCancellationRequested)
-        {
-            return false;
-        }
-    }
-
-    // ------------------------------------------------------------------
     // Shelly
     // ------------------------------------------------------------------
-    private async Task<JsonElement> GetJsonAsync(string path, CancellationToken ct)
+    private ShellyClient GetShelly(WatchdogOptions o)
     {
-        using var resp = await _shelly.GetAsync(path, ct);
-        resp.EnsureSuccessStatusCode();
-        var body = await resp.Content.ReadAsStringAsync(ct);
-        using var doc = JsonDocument.Parse(body);
-        return doc.RootElement.Clone();
-    }
-
-    /// <summary>/shelly ist bei allen Generationen ohne Anmeldung abrufbar. Gen2+ liefert "gen".</summary>
-    private async Task<int> GetGenAsync(CancellationToken ct)
-    {
-        var json = await GetJsonAsync("/shelly", ct);
-        return json.TryGetProperty("gen", out var g) && g.ValueKind == JsonValueKind.Number ? g.GetInt32() : 1;
-    }
-
-    private async Task<bool> GetRelayStateAsync(int gen, CancellationToken ct)
-    {
-        if (gen >= 2)
+        var key = ShellyClient.Key(o.ShellyIP, o.Username, o.Password);
+        if (_shelly == null || key != _shellyKey)
         {
-            var j2 = await GetJsonAsync($"/rpc/Switch.GetStatus?id={_o.SwitchId}", ct);
-            return j2.GetProperty("output").GetBoolean();
+            _shelly?.Dispose();
+            _shelly = new ShellyClient(o.ShellyIP, o.Username, o.Password);
+            _shellyKey = key;
+            _shellyWasReachable = null;
         }
-        var j1 = await GetJsonAsync($"/relay/{_o.SwitchId}", ct);
-        return j1.GetProperty("ison").GetBoolean();
+        return _shelly;
     }
 
-    private string GetOffPath(int gen)
+    /// <summary>
+    /// Looks at the Shelly while the internet is fine, so the control app shows its state and a plug
+    /// that dropped off the network is noticed before it is needed. Logs only when the state changes.
+    /// </summary>
+    private async Task RefreshShellyAsync(WatchdogOptions o, bool announce, CancellationToken ct)
     {
-        if (gen >= 2)
+        _shellyCheckedAt = DateTimeOffset.Now;
+        try
         {
-            var p = $"/rpc/Switch.Set?id={_o.SwitchId}&on=false";
-            if (_o.OffSeconds > 0) p += $"&toggle_after={_o.OffSeconds}";
-            return p;
+            var shelly = GetShelly(o);
+            var gen = await shelly.GetGenAsync(ct);
+            var on = await shelly.GetRelayStateAsync(gen, o.SwitchId, ct);
+            if (announce || _shellyWasReachable != true)
+            {
+                Log("INFO", $"Shelly found: Gen{gen}, relay {o.SwitchId} is {(on ? "ON" : "OFF")}.");
+            }
+            _shellyWasReachable = true;
+            SetShellyState(true, gen, on, null);
         }
-        var p1 = $"/relay/{_o.SwitchId}?turn=off";
-        if (_o.OffSeconds > 0) p1 += $"&timer={_o.OffSeconds}";
-        return p1;
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            var problem = ShellyClient.Describe(ex);
+            if (announce || _shellyWasReachable != false)
+            {
+                Log("WARN", $"Shelly {o.ShellyIP} currently unreachable: {problem}");
+            }
+            _shellyWasReachable = false;
+            SetShellyState(false, 0, null, problem);
+        }
     }
 
-    private async Task<CycleResult> PowerCycleAsync(CancellationToken ct)
+    private void SetShellyState(bool reachable, int gen, bool? relayOn, string? error) => _state.Update(s =>
     {
-        // 1) Schutz gegen Neustart-Schleifen
-        var recent = GetRecentCycles();
-        if (recent.Count >= _o.MaxCyclesPerHour)
+        s.ShellyReachable = reachable;
+        if (gen > 0) s.ShellyGen = gen;
+        s.RelayOn = relayOn;
+        s.ShellyCheckedAt = DateTimeOffset.Now;
+        s.ShellyError = error;
+    });
+
+    private async Task<CycleResult> PowerCycleAsync(WatchdogOptions o, CancellationToken ct)
+    {
+        // 1) Protection against restart loops
+        var recent = _cycles.Recent();
+        if (recent.Count >= o.MaxCyclesPerHour)
         {
-            var msg = $"Limit erreicht: bereits {recent.Count} Schaltvorgänge in der letzten Stunde. Es wird nicht geschaltet.";
+            var msg = $"Limit reached: already {recent.Count} power cycles in the last hour. Not switching.";
             Log("WARN", msg);
             return new CycleResult(false, msg);
         }
 
-        // 2) Ist der Shelly erreichbar? Wenn nicht, ist eher das lokale Netz das Problem.
+        // 2) Is the Shelly reachable? If not, the local network is the more likely problem.
+        var shelly = GetShelly(o);
         int gen;
         bool on;
         try
         {
-            gen = await GetGenAsync(ct);
-            on = await GetRelayStateAsync(gen, ct);
+            gen = await shelly.GetGenAsync(ct);
+            on = await shelly.GetRelayStateAsync(gen, o.SwitchId, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            var msg = $"Shelly {_o.ShellyIP} nicht erreichbar ({ex.Message}). Vermutlich lokales Netzwerkproblem, es wird nicht geschaltet.";
+            var problem = ShellyClient.Describe(ex);
+            var msg = $"Shelly {o.ShellyIP} unreachable ({problem}). Probably a local network problem, not switching.";
             Log("ERROR", msg);
+            _shellyWasReachable = false;
+            SetShellyState(false, 0, null, problem);
             return new CycleResult(false, msg);
         }
 
-        Log("INFO", $"Shelly Gen{gen} erreichbar, Relais {_o.SwitchId} ist aktuell {(on ? "EIN" : "AUS")}.");
+        Log("INFO", $"Shelly Gen{gen} reachable, relay {o.SwitchId} is currently {(on ? "ON" : "OFF")}.");
+        _shellyWasReachable = true;
+        SetShellyState(true, gen, on, null);
 
         if (!on)
         {
-            const string msg = "Relais ist bereits aus, es wird nichts geschaltet.";
+            const string msg = "Relay is already off, nothing to switch.";
             Log("WARN", msg);
             return new CycleResult(false, msg, gen);
         }
 
-        // 3) Schalten
-        var path = GetOffPath(gen);
-        var url = $"http://{_o.ShellyIP}{path}";
-        var back = _o.OffSeconds > 0 ? $"schaltet sich nach {_o.OffSeconds} s selbst wieder ein" : "bleibt AUS";
+        // 3) Switch
+        var path = ShellyClient.GetOffPath(gen, o.SwitchId, o.OffSeconds);
+        var url = $"http://{o.ShellyIP}{path}";
+        var back = o.OffSeconds > 0 ? $"switches itself back on after {o.OffSeconds} s" : "stays OFF";
 
-        if (_o.TestMode)
+        if (o.TestMode)
         {
-            Log("TEST", $"Würde jetzt ausschalten ({back}): {url}");
+            Log("TEST", $"Would switch off now ({back}): {url}");
             return new CycleResult(true, null, gen, recent.Count);
         }
 
         try
         {
-            using var resp = await _shelly.GetAsync(path, ct);
-            resp.EnsureSuccessStatusCode();
-            AddCycle();
-            Log("WARN", $"Relais {_o.SwitchId} ausgeschaltet ({back}).");
+            await shelly.SendAsync(path, ct);
+            try
+            {
+                _cycles.Add();
+            }
+            catch (Exception ex)
+            {
+                Log("WARN", $"Could not write the state file: {ex.Message}");
+            }
+            Log("WARN", $"Relay {o.SwitchId} switched off ({back}).");
+            SetShellyState(true, gen, false, null);
             return new CycleResult(true, null, gen, recent.Count + 1);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            var msg = $"Schalten fehlgeschlagen: {ex.Message}";
+            var msg = $"Switching failed: {ShellyClient.Describe(ex)}";
             Log("ERROR", msg);
             return new CycleResult(false, msg, gen);
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // Statusdatei (Zeitpunkte der letzten Schaltvorgaenge)
-    // ------------------------------------------------------------------
-    private List<DateTimeOffset> GetRecentCycles()
-    {
-        try
-        {
-            if (!File.Exists(_stateFile)) return new();
-            var all = JsonSerializer.Deserialize<List<DateTimeOffset>>(File.ReadAllText(_stateFile)) ?? new();
-            var cut = DateTimeOffset.Now.AddHours(-1);
-            return all.Where(d => d > cut).ToList();
-        }
-        catch
-        {
-            return new();
-        }
-    }
-
-    private void AddCycle()
-    {
-        var list = GetRecentCycles();
-        list.Add(DateTimeOffset.Now);
-        try
-        {
-            File.WriteAllText(_stateFile, JsonSerializer.Serialize(list));
-        }
-        catch (Exception ex)
-        {
-            Log("WARN", $"Statusdatei konnte nicht geschrieben werden: {ex.Message}");
         }
     }
 
     // ------------------------------------------------------------------
     // Mails
     // ------------------------------------------------------------------
-    private void QueueMail(string title, string body)
+    private void QueueMail(WatchdogOptions o, MailOptions mailOpt, string title, string body)
     {
         if (!_mail.Enabled) return;
 
-        var subject = $"{_mailOpt.SubjectPrefix} {(_o.TestMode ? "[TEST] " : "")}{title}".Trim();
+        var subject = $"{mailOpt.SubjectPrefix} {(o.TestMode ? "[TEST] " : "")}{title}".Trim();
         if (_mail.Enqueue(subject, body))
         {
-            Log("INFO", $"Mail eingereiht: {title} ({_mail.Count} in der Warteschlange).");
+            Log("INFO", $"Mail queued: {title} ({_mail.Count} in the queue).");
         }
         else
         {
-            Log("WARN", $"Mail konnte nicht in die Warteschlange gelegt werden: {title}");
+            Log("WARN", $"Mail could not be queued: {title}");
         }
     }
 
-    private string ResetBody(DateTimeOffset outageSince, DateTimeOffset resetAt, CycleResult r)
+    private static string ResetBody(WatchdogOptions o, DateTimeOffset outageSince, DateTimeOffset resetAt, CycleResult r)
     {
         var sb = new StringBuilder();
-        if (_o.TestMode)
+        if (o.TestMode)
         {
-            sb.AppendLine("*** TESTMODUS: Es wurde NICHT wirklich geschaltet. ***").AppendLine();
+            sb.AppendLine("*** TEST MODE: nothing was actually switched. ***").AppendLine();
         }
-        sb.AppendLine("Der ShellyWatchdog hat einen Internetausfall erkannt und den Router über den Shelly neu gestartet.");
+        sb.AppendLine("ShellyWatchdog detected an internet outage and restarted the router via the Shelly.");
         sb.AppendLine();
-        sb.AppendLine($"Ausfall erkannt seit: {Fmt(outageSince)}");
-        sb.AppendLine($"Neustart ausgelöst:   {Fmt(resetAt)}");
-        sb.AppendLine($"Shelly:               {_o.ShellyIP} (Gen{r.Gen}), Relais {_o.SwitchId}");
-        sb.AppendLine($"Strom aus für:        {(_o.OffSeconds > 0 ? $"{_o.OffSeconds} s" : "dauerhaft (OffSeconds = 0)")}");
-        sb.AppendLine($"Neustarts letzte Std: {r.CyclesLastHour} von max. {_o.MaxCyclesPerHour}");
+        sb.AppendLine($"Outage since:       {Fmt(outageSince)}");
+        sb.AppendLine($"Restart triggered:  {Fmt(resetAt)}");
+        sb.AppendLine($"Shelly:             {o.ShellyIP} (Gen{r.Gen}), relay {o.SwitchId}");
+        sb.AppendLine($"Power off for:      {(o.OffSeconds > 0 ? $"{o.OffSeconds} s" : "permanently (OffSeconds = 0)")}");
+        sb.AppendLine($"Restarts last hour: {r.CyclesLastHour} of max. {o.MaxCyclesPerHour}");
         sb.AppendLine();
-        sb.AppendLine("Diese Mail wurde beim Neustart erstellt und verschickt, sobald das Internet wieder verfügbar war.");
+        sb.AppendLine("This mail was created when the restart was triggered and sent as soon as the internet was available again.");
         return sb.ToString();
     }
 
     private static string RecoveryBody(DateTimeOffset outageSince, DateTimeOffset lastReset, DateTimeOffset back, int resets)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("Das Internet ist nach dem Router-Neustart wieder erreichbar.");
+        sb.AppendLine("The internet is reachable again after the router restart.");
         sb.AppendLine();
-        sb.AppendLine($"Ausfall erkannt seit: {Fmt(outageSince)}");
-        sb.AppendLine($"Letzter Neustart:     {Fmt(lastReset)}");
-        sb.AppendLine($"Wieder erreichbar:    {Fmt(back)}");
-        sb.AppendLine($"Ausfalldauer:         {FormatDuration(back - outageSince)}");
-        sb.AppendLine($"Neustarts nötig:      {resets}");
+        sb.AppendLine($"Outage since:     {Fmt(outageSince)}");
+        sb.AppendLine($"Last restart:     {Fmt(lastReset)}");
+        sb.AppendLine($"Reachable again:  {Fmt(back)}");
+        sb.AppendLine($"Outage duration:  {FormatDuration(back - outageSince)}");
+        sb.AppendLine($"Restarts needed:  {resets}");
         return sb.ToString();
     }
 
-    private string ProblemBody(DateTimeOffset outageSince, string problem)
+    private string ProblemBody(WatchdogOptions o, DateTimeOffset outageSince, string problem)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("Der ShellyWatchdog hat einen Internetausfall erkannt, konnte den Router aber NICHT neu starten.");
+        sb.AppendLine("ShellyWatchdog detected an internet outage but could NOT restart the router.");
         sb.AppendLine();
-        sb.AppendLine($"Ausfall erkannt seit: {Fmt(outageSince)}");
-        sb.AppendLine($"Grund:                {problem}");
-        sb.AppendLine($"Shelly:               {_o.ShellyIP}, Relais {_o.SwitchId}");
+        sb.AppendLine($"Outage since: {Fmt(outageSince)}");
+        sb.AppendLine($"Reason:       {problem}");
+        sb.AppendLine($"Shelly:       {o.ShellyIP}, relay {o.SwitchId}");
         sb.AppendLine();
-        sb.AppendLine("Pro Ausfall wird nur eine Problem-Mail verschickt. Details stehen im Log:");
+        sb.AppendLine("Only one problem mail is sent per outage. See the log for details:");
         sb.AppendLine(_file.FilePath);
         return sb.ToString();
     }
@@ -538,8 +551,7 @@ public sealed class Worker : BackgroundService
 
     public override void Dispose()
     {
-        _shelly.Dispose();
-        _web.Dispose();
+        _shelly?.Dispose();
         base.Dispose();
     }
 }

@@ -1,0 +1,23 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+
+  <!--
+    MSI with the service and the control app. Expects the published files in out\publish\service and
+    out\publish\gui; scripts\build-installer.ps1 creates them and then builds this project.
+  -->
+  <PropertyGroup>
+    <OutputName>ShellyWatchdog</OutputName>
+    <InstallerPlatform>x64</InstallerPlatform>
+
+    <AppVersion Condition="'$(AppVersion)' == ''">1.0.0</AppVersion>
+    <RepoRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..'))</RepoRoot>
+    <PublishRoot Condition="'$(PublishRoot)' == ''">$(RepoRoot)out\publish</PublishRoot>
+    <PublishedFiles>$([MSBuild]::EnsureTrailingSlash('$(PublishRoot)'))</PublishedFiles>
+    <DefineConstants>AppVersion=$(AppVersion);ServiceDir=$(PublishedFiles)service;GuiDir=$(PublishedFiles)gui;IconFile=$(RepoRoot)src\ShellyWatchdog.Gui\Assets\app.ico</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WixToolset.Netfx.wixext" Version="5.0.2" />
+    <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
+  </ItemGroup>
+
+</Project>

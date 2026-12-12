@@ -1,17 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk.Worker">
 
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
-    <!-- Paket-Sicherheitswarnungen im CI sichtbar machen -->
-    <NuGetAudit>true</NuGetAudit>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
+    <TargetFramework>$(AppTargetFramework)</TargetFramework>
     <AssemblyName>ShellyWatchdog</AssemblyName>
     <RootNamespace>ShellyWatchdog</RootNamespace>
 
-    <!-- Eine einzelne .exe, die ohne installierte .NET-Runtime laeuft -->
+    <!-- A single .exe that uses the installed .NET 10 runtime (the installer checks for it) -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <SelfContained>true</SelfContained>
+    <SelfContained>false</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
@@ -20,8 +16,13 @@
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" />
     <PackageReference Include="MailKit" Version="5.1.0" />
-    <!-- transitive Abhaengigkeit von MimeKit auf eine Version ohne bekannte Luecken anheben -->
+    <!-- Raise MimeKit's transitive dependency to a version without known vulnerabilities -->
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ShellyWatchdog.Shared\ShellyWatchdog.Shared.csproj" />
+    <Using Include="ShellyWatchdog.Shared" />
   </ItemGroup>
 
   <ItemGroup>

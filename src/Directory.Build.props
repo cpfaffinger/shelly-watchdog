@@ -1,0 +1,13 @@
+<Project>
+
+  <!-- Shared by the service, the control app and the shared library -->
+  <PropertyGroup>
+    <!-- One place to change the .NET version of all projects -->
+    <AppTargetFramework Condition="'$(AppTargetFramework)' == ''">net10.0-windows</AppTargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Surface package security warnings in CI -->
+    <NuGetAudit>true</NuGetAudit>
+  </PropertyGroup>
+
+</Project>

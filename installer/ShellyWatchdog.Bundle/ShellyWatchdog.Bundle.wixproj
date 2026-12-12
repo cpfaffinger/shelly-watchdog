@@ -1,0 +1,23 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+
+  <!--
+    Setup .exe: checks for the .NET 10 Desktop Runtime, downloads and installs it if it is missing,
+    then installs the MSI. Expects the MSI in out\msi; scripts\build-installer.ps1 builds both in order.
+  -->
+  <PropertyGroup>
+    <OutputType>Bundle</OutputType>
+    <OutputName>ShellyWatchdogSetup</OutputName>
+    <InstallerPlatform>x64</InstallerPlatform>
+
+    <AppVersion Condition="'$(AppVersion)' == ''">1.0.0</AppVersion>
+    <RepoRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..'))</RepoRoot>
+    <MsiPath Condition="'$(MsiPath)' == ''">$(RepoRoot)out\msi\ShellyWatchdog.msi</MsiPath>
+    <DefineConstants>AppVersion=$(AppVersion);MsiPath=$(MsiPath);IconFile=$(RepoRoot)src\ShellyWatchdog.Gui\Assets\app.ico</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WixToolset.Bal.wixext" Version="5.0.2" />
+    <PackageReference Include="WixToolset.Netfx.wixext" Version="5.0.2" />
+  </ItemGroup>
+
+</Project>

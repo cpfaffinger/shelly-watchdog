@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Types shared by the service and the control app: settings, control protocol, pipe client -->
+  <PropertyGroup>
+    <TargetFramework>$(AppTargetFramework)</TargetFramework>
+    <RootNamespace>ShellyWatchdog.Shared</RootNamespace>
+  </PropertyGroup>
+
+</Project>

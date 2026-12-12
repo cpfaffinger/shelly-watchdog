@@ -1,44 +1,44 @@
 <#
 .SYNOPSIS
-    Internet-Watchdog: Prueft die Internetverbindung und schaltet bei einem Ausfall
-    das Relais eines Shelly Plug aus (z. B. um den Router neu zu starten).
+    Internet watchdog: checks the internet connection and, on an outage, switches off
+    the relay of a Shelly Plug (e.g. to restart the router).
 
 .DESCRIPTION
-    - Prueft mehrere Ping-Ziele und HTTP-Endpunkte. Ein Ausfall liegt erst vor, wenn ALLE fehlschlagen.
-    - Ein Ausfall muss mehrmals hintereinander bestaetigt werden (FailThreshold), bevor geschaltet wird.
-    - Erkennt die Shelly-Generation automatisch (Gen1 bzw. Gen2/Gen3/Gen4).
-    - Mit -OffSeconds > 0 schaltet sich der Shelly nach dieser Zeit SELBST wieder ein
-      (eingebauter Timer im Shelly). Das ist wichtig, wenn der Router am Shelly haengt:
-      Sobald der Router aus ist, ist der Shelly ueber das Netzwerk nicht mehr erreichbar.
-    - Begrenzung auf MaxCyclesPerHour Schaltvorgaenge pro Stunde (gegen Neustart-Schleifen).
-    - Ist der Shelly selbst nicht erreichbar, wird NICHT geschaltet (dann liegt eher ein
-      lokales Netzwerkproblem vor, z. B. WLAN/Kabel des PCs).
+    - Checks several ping targets and HTTP endpoints. It only counts as an outage if ALL of them fail.
+    - An outage has to be confirmed several times in a row (FailThreshold) before switching.
+    - Detects the Shelly generation automatically (Gen1 or Gen2/Gen3/Gen4).
+    - With -OffSeconds > 0 the Shelly switches ITSELF back on after that time
+      (built-in timer in the Shelly). This matters when the router is plugged into the Shelly:
+      once the router is off, the Shelly is no longer reachable over the network.
+    - Limited to MaxCyclesPerHour power cycles per hour (prevents restart loops).
+    - If the Shelly itself is unreachable, it does NOT switch (then a local network
+      problem is more likely, e.g. the PC's Wi-Fi/cable).
 
 .PARAMETER TestMode
-    Probelauf: Alle Pruefungen laufen echt, der Shelly wird gelesen, aber NIE geschaltet.
-    Es wird nur protokolliert, welcher Befehl gesendet wuerde.
+    Dry run: all checks run for real and the Shelly is read, but it is NEVER switched.
+    It only logs which command would be sent.
 
 .PARAMETER SimulateOutage
-    Tut so, als waere das Internet weg (zum Testen der Ausfall-Logik). Am besten mit -TestMode kombinieren.
+    Pretends the internet is down (to test the outage logic). Best combined with -TestMode.
 
 .PARAMETER Once
-    Nur ein Pruefdurchlauf (inkl. Bestaetigungs-Checks), danach Ende. Fuer die Aufgabenplanung.
+    Only a single check run (including confirmation checks), then exit. For Task Scheduler.
 
 .EXAMPLE
     .\ShellyWatchdog.ps1 -TestMode
-    Probelauf im Dauerbetrieb, schaltet nie.
+    Continuous dry run, never switches.
 
 .EXAMPLE
     .\ShellyWatchdog.ps1 -TestMode -SimulateOutage -Once
-    Simuliert einen Ausfall und zeigt, welcher Befehl an den Shelly gehen wuerde.
+    Simulates an outage and shows which command would be sent to the Shelly.
 
 .EXAMPLE
     .\ShellyWatchdog.ps1
-    Scharfer Dauerbetrieb.
+    Live continuous operation.
 
 .EXAMPLE
     .\ShellyWatchdog.ps1 -Credential (Get-Credential admin)
-    Falls am Shelly ein Passwort gesetzt ist.
+    If a password is set on the Shelly.
 #>
 
 [CmdletBinding()]
@@ -50,14 +50,14 @@ param(
     [switch]   $SimulateOutage,
     [switch]   $Once,
 
-    # Sekunden, nach denen der Shelly sich selbst wieder einschaltet. 0 = bleibt aus (nicht empfohlen!)
+    # Seconds after which the Shelly switches itself back on. 0 = stays off (not recommended!)
     [int]      $OffSeconds            = 30,
 
-    [int]      $CheckIntervalSeconds  = 60,    # Abstand der Pruefungen im Normalbetrieb
-    [int]      $FailThreshold         = 3,     # so viele Fehlschlaege in Folge = Ausfall
-    [int]      $RetryIntervalSeconds  = 20,    # Abstand der Pruefungen nach einem Fehlschlag
-    [int]      $BootWaitSeconds       = 300,   # Wartezeit nach dem Schalten (Router-Neustart)
-    [int]      $MaxCyclesPerHour      = 2,     # max. Schaltvorgaenge pro Stunde
+    [int]      $CheckIntervalSeconds  = 60,    # interval between checks during normal operation
+    [int]      $FailThreshold         = 3,     # this many consecutive failures = outage
+    [int]      $RetryIntervalSeconds  = 20,    # interval between checks after a failure
+    [int]      $BootWaitSeconds       = 300,   # wait time after switching (router restart)
+    [int]      $MaxCyclesPerHour      = 2,     # max. power cycles per hour
 
     [string[]] $PingTargets           = @('1.1.1.1', '8.8.8.8', '9.9.9.9'),
     [string[]] $HttpTargets           = @('http://www.msftconnecttest.com/connecttest.txt',
@@ -70,14 +70,14 @@ param(
 )
 
 # ---------------------------------------------------------------------------
-# Pfade
+# Paths
 # ---------------------------------------------------------------------------
 $baseDir = if ($PSScriptRoot) { $PSScriptRoot } else { $env:TEMP }
 if (-not $LogFile) { $LogFile = Join-Path $baseDir 'ShellyWatchdog.log' }
 $StateFile = Join-Path $baseDir 'ShellyWatchdog.state.json'
 
 # ---------------------------------------------------------------------------
-# Hilfsfunktionen
+# Helper functions
 # ---------------------------------------------------------------------------
 function Write-Log {
     param(
@@ -107,7 +107,7 @@ function Test-Ping {
 function Test-Http {
     param([string] $Url)
     try {
-        # Keine Weiterleitungen erlaubt: eine Umleitung deutet auf ein Captive Portal hin = kein echtes Internet
+        # No redirects allowed: a redirect points to a captive portal = no real internet
         $r = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec $HttpTimeoutSeconds `
                                -MaximumRedirection 0 -ErrorAction Stop
         return ($r.StatusCode -eq 200 -or $r.StatusCode -eq 204)
@@ -118,16 +118,16 @@ function Test-Http {
 
 function Test-Internet {
     if ($SimulateOutage) {
-        Write-Log 'Ausfall wird simuliert (-SimulateOutage).' 'TEST'
+        Write-Log 'Simulating an outage (-SimulateOutage).' 'TEST'
         return $false
     }
     foreach ($t in $PingTargets) {
         if (Test-Ping $t) { Write-Verbose "Ping $t OK"; return $true }
-        Write-Verbose "Ping $t fehlgeschlagen"
+        Write-Verbose "Ping $t failed"
     }
     foreach ($u in $HttpTargets) {
         if (Test-Http $u) { Write-Verbose "HTTP $u OK"; return $true }
-        Write-Verbose "HTTP $u fehlgeschlagen"
+        Write-Verbose "HTTP $u failed"
     }
     return $false
 }
@@ -141,14 +141,14 @@ function Invoke-Shelly {
     }
     if ($Credential) {
         $params.Credential = $Credential
-        # PowerShell 7 verweigert Anmeldedaten ueber http ohne diesen Schalter
+        # PowerShell 7 refuses credentials over http without this switch
         if ($PSVersionTable.PSVersion.Major -ge 7) { $params.AllowUnencryptedAuthentication = $true }
     }
     Invoke-RestMethod @params
 }
 
 function Get-ShellyGen {
-    # /shelly ist bei allen Generationen ohne Anmeldung abrufbar
+    # /shelly is available without authentication on all generations
     $info = Invoke-Shelly '/shelly'
     if ($info.gen) { return [int]$info.gen }
     return 1
@@ -187,51 +187,51 @@ function Add-Cycle {
     $list = @(Get-RecentCycles) + @(Get-Date)
     $json = ConvertTo-Json -InputObject @($list | ForEach-Object { $_.ToString('o') })
     try { Set-Content -Path $StateFile -Value $json -Encoding UTF8 -ErrorAction Stop } catch {
-        Write-Log "Statusdatei konnte nicht geschrieben werden: $($_.Exception.Message)" 'WARN'
+        Write-Log "Could not write the state file: $($_.Exception.Message)" 'WARN'
     }
 }
 
 function Invoke-PowerCycle {
-    # 1) Schutz gegen Neustart-Schleifen
+    # 1) Protection against restart loops
     $recent = Get-RecentCycles
     if ($recent.Count -ge $MaxCyclesPerHour) {
-        Write-Log "Limit erreicht: bereits $($recent.Count) Schaltvorgaenge in der letzten Stunde. Es wird nicht geschaltet." 'WARN'
+        Write-Log "Limit reached: already $($recent.Count) power cycles in the last hour. Not switching." 'WARN'
         return $false
     }
 
-    # 2) Ist der Shelly erreichbar? Wenn nicht, ist eher das lokale Netz das Problem.
+    # 2) Is the Shelly reachable? If not, the local network is the more likely problem.
     try {
         $gen   = Get-ShellyGen
         $state = Get-RelayState -Gen $gen
     } catch {
-        Write-Log "Shelly $ShellyIP nicht erreichbar ($($_.Exception.Message)). Vermutlich lokales Netzwerkproblem, es wird nicht geschaltet." 'ERROR'
+        Write-Log "Shelly $ShellyIP unreachable ($($_.Exception.Message)). Probably a local network problem, not switching." 'ERROR'
         return $false
     }
-    $stateText = if ($state) { 'EIN' } else { 'AUS' }
-    Write-Log "Shelly Gen$gen erreichbar, Relais $SwitchId ist aktuell $stateText."
+    $stateText = if ($state) { 'ON' } else { 'OFF' }
+    Write-Log "Shelly Gen$gen reachable, relay $SwitchId is currently $stateText."
 
     if (-not $state) {
-        Write-Log 'Relais ist bereits aus, es wird nichts geschaltet.' 'WARN'
+        Write-Log 'Relay is already off, nothing to switch.' 'WARN'
         return $false
     }
 
-    # 3) Schalten
+    # 3) Switch
     $path = Get-OffPath -Gen $gen
     $url  = "http://$ShellyIP$path"
-    $back = if ($OffSeconds -gt 0) { "schaltet sich nach $OffSeconds s selbst wieder ein" } else { 'bleibt AUS' }
+    $back = if ($OffSeconds -gt 0) { "switches itself back on after $OffSeconds s" } else { 'stays OFF' }
 
     if ($TestMode) {
-        Write-Log "[TESTMODUS] Wuerde jetzt ausschalten ($back): $url" 'TEST'
+        Write-Log "[TEST MODE] Would switch off now ($back): $url" 'TEST'
         return $true
     }
 
     try {
         Invoke-Shelly $path | Out-Null
         Add-Cycle
-        Write-Log "Relais $SwitchId ausgeschaltet ($back)." 'WARN'
+        Write-Log "Relay $SwitchId switched off ($back)." 'WARN'
         return $true
     } catch {
-        Write-Log "Schalten fehlgeschlagen: $($_.Exception.Message)" 'ERROR'
+        Write-Log "Switching failed: $($_.Exception.Message)" 'ERROR'
         return $false
     }
 }
@@ -239,43 +239,43 @@ function Invoke-PowerCycle {
 # ---------------------------------------------------------------------------
 # Start
 # ---------------------------------------------------------------------------
-$modeText = if ($TestMode) { 'TESTMODUS (es wird nie geschaltet)' } else { 'SCHARF' }
-Write-Log "Watchdog gestartet: Shelly $ShellyIP, Relais $SwitchId, Modus: $modeText"
+$modeText = if ($TestMode) { 'TEST MODE (never switches)' } else { 'LIVE' }
+Write-Log "Watchdog started: Shelly $ShellyIP, relay $SwitchId, mode: $modeText"
 Write-Log "Log: $LogFile"
 
 if ($OffSeconds -le 0) {
-    Write-Log 'OffSeconds = 0: Der Shelly bleibt nach dem Ausschalten AUS. Haengt der Router daran, kann ihn das Script nicht mehr einschalten!' 'WARN'
+    Write-Log 'OffSeconds = 0: the Shelly stays OFF after being switched off. If the router is plugged into it, the script cannot switch it back on!' 'WARN'
 }
 
 try {
     $g = Get-ShellyGen
-    $s = if (Get-RelayState -Gen $g) { 'EIN' } else { 'AUS' }
-    Write-Log "Shelly gefunden: Gen$g, Relais $SwitchId ist $s."
+    $s = if (Get-RelayState -Gen $g) { 'ON' } else { 'OFF' }
+    Write-Log "Shelly found: Gen$g, relay $SwitchId is $s."
 } catch {
-    Write-Log "Shelly $ShellyIP aktuell nicht erreichbar: $($_.Exception.Message)" 'WARN'
+    Write-Log "Shelly $ShellyIP currently unreachable: $($_.Exception.Message)" 'WARN'
 }
 
 # ---------------------------------------------------------------------------
-# Hauptschleife
+# Main loop
 # ---------------------------------------------------------------------------
 $fails = 0
 while ($true) {
     if (Test-Internet) {
-        if ($fails -gt 0) { Write-Log 'Internet wieder erreichbar.' }
+        if ($fails -gt 0) { Write-Log 'Internet reachable again.' }
         else { Write-Verbose 'Internet OK' }
         $fails = 0
     } else {
         $fails++
-        Write-Log "Internet-Pruefung fehlgeschlagen ($fails/$FailThreshold)." 'WARN'
+        Write-Log "Internet check failed ($fails/$FailThreshold)." 'WARN'
     }
 
     if ($fails -ge $FailThreshold) {
-        Write-Log 'Internetausfall bestaetigt.' 'ERROR'
+        Write-Log 'Internet outage confirmed.' 'ERROR'
         $done  = Invoke-PowerCycle
         $fails = 0
         if ($Once) { break }
         if ($done -and -not $TestMode) {
-            Write-Log "Warte $BootWaitSeconds s auf den Neustart des Routers ..."
+            Write-Log "Waiting $BootWaitSeconds s for the router to restart ..."
             Start-Sleep -Seconds $BootWaitSeconds
             continue
         }
@@ -287,4 +287,4 @@ while ($true) {
     else              { Start-Sleep -Seconds $CheckIntervalSeconds }
 }
 
-Write-Log 'Watchdog beendet.'
+Write-Log 'Watchdog stopped.'

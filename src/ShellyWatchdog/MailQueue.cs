@@ -15,25 +15,23 @@ public sealed class QueuedMail
 public sealed record QueueItem(string Path, QueuedMail Mail);
 
 /// <summary>
-/// Persistente Mail-Warteschlange: eine JSON-Datei pro Mail im Ordner "mailqueue".
-/// Uebersteht Internetausfaelle, Dienst- und Rechner-Neustarts.
+/// Persistent mail queue: one JSON file per mail in the "mailqueue" folder.
+/// Survives internet outages as well as service and machine restarts.
 /// </summary>
 public sealed class MailQueue
 {
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
     private readonly SemaphoreSlim _signal = new(0);
     private readonly string _dir;
+    private readonly Func<bool> _enabled;
 
-    public bool Enabled { get; }
+    /// <summary>Whether mails are currently switched on and fully configured (can change at runtime).</summary>
+    public bool Enabled => _enabled();
 
-    public MailQueue(string directory, bool enabled)
+    public MailQueue(string directory, Func<bool> enabled)
     {
         _dir = directory;
-        Enabled = enabled;
-        if (enabled)
-        {
-            try { Directory.CreateDirectory(_dir); } catch { /* Fehler zeigen sich beim Einreihen */ }
-        }
+        _enabled = enabled;
     }
 
     public int Count
@@ -45,7 +43,7 @@ public sealed class MailQueue
         }
     }
 
-    /// <summary>Reiht eine Mail ein. Liefert false, wenn sie nicht gespeichert werden konnte.</summary>
+    /// <summary>Enqueues a mail. Returns false if it could not be stored.</summary>
     public bool Enqueue(string subject, string body)
     {
         if (!Enabled) return true;
@@ -53,6 +51,7 @@ public sealed class MailQueue
         var name = $"{mail.Created:yyyyMMdd-HHmmss-fff}_{mail.Id:N}.json";
         try
         {
+            Directory.CreateDirectory(_dir);
             Save(Path.Combine(_dir, name), mail);
             Trigger();
             return true;
@@ -63,7 +62,7 @@ public sealed class MailQueue
         }
     }
 
-    /// <summary>Alle Mails, aelteste zuerst.</summary>
+    /// <summary>All mails, oldest first.</summary>
     public List<QueueItem> Load()
     {
         var list = new List<QueueItem>();
@@ -78,7 +77,7 @@ public sealed class MailQueue
             }
             catch
             {
-                // Kaputte Datei beiseitelegen, damit sie die Warteschlange nicht blockiert
+                // Set the broken file aside so it does not block the queue
                 try { File.Move(file, file + ".bad", overwrite: true); } catch { }
             }
         }
@@ -87,7 +86,7 @@ public sealed class MailQueue
 
     public void Save(string path, QueuedMail mail)
     {
-        // Erst in Temp-Datei schreiben, dann umbenennen: keine halben Dateien bei Stromausfall
+        // Write to a temp file first, then rename: no half-written files after a power loss
         var tmp = path + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(mail, JsonOpts));
         File.Move(tmp, path, overwrite: true);
@@ -98,7 +97,7 @@ public sealed class MailQueue
         try { File.Delete(path); } catch { }
     }
 
-    /// <summary>Weckt den Versand-Dienst sofort auf (z. B. wenn das Internet wieder da ist).</summary>
+    /// <summary>Wakes the delivery service immediately (e.g. when the internet is back).</summary>
     public void Trigger()
     {
         if (_signal.CurrentCount == 0) _signal.Release();

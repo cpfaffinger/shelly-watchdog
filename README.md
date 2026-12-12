@@ -1,68 +1,69 @@
 # ShellyWatchdog
 
-Windows-Dienst, der die Internetverbindung überwacht und bei einem bestätigten Ausfall den Router über einen **Shelly Plug** neu startet. Das Relais wird ausgeschaltet und schaltet sich über den eingebauten Timer des Shelly selbst wieder ein. Das funktioniert auch dann, wenn der Shelly bei ausgeschaltetem Router nicht mehr erreichbar ist.
+Windows service that monitors the internet connection and, on a confirmed outage, restarts the router through a **Shelly Plug**. The relay is switched off and switches itself back on via the Shelly's built-in timer. This works even though the Shelly is no longer reachable while the router is powered off.
 
-- Unterstützt Shelly Gen1 und Gen2+ (wird automatisch erkannt)
-- Ausfall erst nach mehreren Fehlschlägen in Folge (Ping + HTTP auf mehrere Ziele)
-- Schaltet nicht, wenn der Shelly selbst nicht erreichbar ist (dann liegt das Problem im lokalen Netz)
-- Limit für Neustarts pro Stunde (gegen Neustart-Schleifen)
-- Ruhefenster für geplante Router-Neustarts
-- Mail-Benachrichtigung mit Warteschlange, die bei Internetausfall auf der Festplatte wartet
-- Testmodus und simulierter Ausfall
+- Supports Shelly Gen1 and Gen2+ (detected automatically)
+- An outage is only confirmed after several consecutive failures (ping + HTTP against multiple targets)
+- Does not switch if the Shelly itself is unreachable (then the problem is in the local network)
+- Limit on restarts per hour (prevents restart loops)
+- Quiet windows for scheduled router restarts
+- Mail notifications with a queue that waits on disk while the internet is down
+- Control app: status, start/stop, finding and testing the plug, and changing every setting while the service runs
+- Test mode and simulated outage
 
-## Installation (fertiges Release)
+## Installation
 
-1. Unter [Releases](../../releases) die neueste `ShellyWatchdog-x.y.z-win-x64.zip` herunterladen und entpacken.
-2. `publish\appsettings.json` anpassen (Shelly-IP, Mail, Ruhefenster), siehe unten.
-3. Vorher in einer PowerShell **als Administrator** testen:
-   ```
-   .\publish\ShellyWatchdog.exe --testmail
-   .\publish\ShellyWatchdog.exe --test --simulate --once
-   ```
-4. Den Dienst installieren:
-   ```
-   .\install.ps1
-   ```
+1. Download the latest `ShellyWatchdog-x.y.z-setup.exe` from [Releases](../../releases) and run it.
+2. Open **ShellyWatchdog** from the start menu, click **Restart as administrator**, and set up the plug (see below).
 
-Das Script kopiert die Dateien nach `C:\Services\ShellyWatchdog` und legt den Dienst an. Er startet automatisch (verzögert) und startet sich bei einem Absturz neu. Für ein Update entpackst du das neue Release und rufst `install.ps1` wieder auf. Eine vorhandene `appsettings.json` bleibt dabei erhalten. Neue Einstellungen musst du dann aus `publish\appsettings.json` von Hand übernehmen.
+The setup checks whether the **.NET 10 Desktop Runtime (x64)** is installed and, if not, downloads and installs it first. Then it installs the service and the control app to `C:\Program Files\ShellyWatchdog`. The service starts automatically (delayed) with Windows and restarts itself after a crash. To update, run the newer setup; settings, log and mail queue are kept.
 
-Die .exe ist self-contained und braucht keine installierte .NET-Runtime.
+Good to know:
 
-## Konsolen-Schalter
+- **Without internet:** put `windowsdesktop-runtime-10.0.x-win-x64.exe` (the exact file name the setup asks for) next to the setup; it is used instead of the download. If the runtime is already installed, nothing is downloaded.
+- **Software distribution:** each release also contains `ShellyWatchdog-x.y.z-x64.msi`. The MSI does not install the runtime; it stops with a message if the runtime is missing.
+- **Coming from the old `install.ps1`:** run `scripts\uninstall.ps1` once to remove the old service, then run the setup. The settings from `C:\Services\ShellyWatchdog\appsettings.json` are imported on the first start.
+- **Uninstall:** Windows Settings → Apps. `C:\ProgramData\ShellyWatchdog` (settings, log, queue) is left in place; delete it by hand if you no longer need it.
 
-| Schalter     | Wirkung                                                        |
-|--------------|----------------------------------------------------------------|
-| `--testmail` | sendet nur eine Testmail direkt (ohne Warteschlange), dann Ende |
-| `--test`     | Testmodus, schaltet nie (Mails kommen mit `[TEST]` im Betreff)  |
-| `--simulate` | Internetausfall simulieren                                     |
-| `--once`     | ein Prüfdurchlauf, danach Ende (wartet bis zu 60 s auf Mailversand) |
+## Control app
 
-Ohne Schalter läuft das Programm scharf im Dauerbetrieb (Strg+C beendet es).
+The app runs in your own session and talks to the service over a local named pipe. Everybody who is logged on can see the status. Changing settings, switching the plug and starting or stopping the service need administrator rights; the app restarts itself with the usual Windows prompt when you click **Restart as administrator**.
 
-## Konfiguration
+| Tab | What you do there |
+|-----|-------------------|
+| Overview | Current state, last and next check, failures, restarts, plug and mail state. **Check now** runs a check immediately. |
+| Plug | Address, relay and login of the plug. **Scan network** finds Shelly devices, **Test connection** shows model, relay state and what the plug does after a power loss, and the switch buttons try it out. |
+| Detection | Ping and HTTP targets with **Test targets now**, the rules (intervals, failure threshold, restart limit), quiet windows, test mode. |
+| Mail | Mail server, recipients, which events send a mail, **Send test mail**. |
+| Log | The end of the service's log file. |
 
-`C:\Services\ShellyWatchdog\appsettings.json` bearbeiten und den Dienst neu starten:
+**Apply changes** saves everything; the service uses the new values at once, without a restart. The test buttons work with what is on screen, so you can try a plug or a mail server before saving. Passwords are never sent to the app: leave a password field empty to keep the stored one.
 
-```
-Restart-Service ShellyWatchdog
-```
+Switching the plug from the app is logged, and the service then waits for the router to come back instead of treating the reboot as an outage.
+
+## Settings
+
+All settings are in `C:\ProgramData\ShellyWatchdog\settings.json`. The control app is the intended way to change them; if you edit the file by hand, restart the service afterwards. The file is readable by administrators and SYSTEM only because it contains the passwords.
 
 ### Watchdog
 
-| Einstellung | Standard | Bedeutung |
-|-------------|----------|-----------|
-| `ShellyIP` / `SwitchId` | `192.168.1.15` / `0` | Shelly und Relais-Nummer |
-| `Username` / `Password` | leer | nur wenn am Shelly ein Passwort gesetzt ist |
-| `OffSeconds` | `30` | so lange bleibt der Strom aus, danach schaltet der Shelly selbst wieder ein |
-| `CheckIntervalSeconds` | `60` | Prüfabstand im Normalbetrieb |
-| `FailThreshold` / `RetryIntervalSeconds` | `3` / `20` | so viele Fehlschläge im Abstand von x s gelten als Ausfall |
-| `BootWaitSeconds` | `300` | Wartezeit nach einem Neustart |
-| `MaxCyclesPerHour` | `2` | höchstens so viele Neustarts pro Stunde |
-| `TestMode` | `false` | Testmodus auch im Dienstbetrieb |
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `ShellyIP` / `SwitchId` | `192.168.1.15` / `0` | Shelly and relay number |
+| `Username` / `Password` | empty | only if a password is set on the Shelly |
+| `OffSeconds` | `30` | how long the power stays off; afterwards the Shelly switches back on by itself |
+| `CheckIntervalSeconds` | `60` | check interval during normal operation |
+| `FailThreshold` / `RetryIntervalSeconds` | `3` / `20` | this many failures, x s apart, count as an outage |
+| `BootWaitSeconds` | `300` | wait time after a restart |
+| `MaxCyclesPerHour` | `2` | at most this many restarts per hour |
+| `PingTargets` / `HttpTargets` | three DNS servers / two connectivity-check pages | the internet counts as reachable as soon as one target answers |
+| `PingTimeoutMs` / `HttpTimeoutSeconds` | `2000` / `5` | how long to wait for each target |
+| `TestMode` | `false` | everything runs for real, but the plug is never switched |
+| `SimulateOutage` | `false` | every check fails; only accepted together with `TestMode` |
 
-### Ruhefenster (geplanter Router-Neustart)
+### Quiet windows (scheduled router restart)
 
-In diesen täglichen Zeitfenstern wird nicht geprüft, nicht geschaltet und nicht gemailt:
+During these daily time windows there are no checks, no switching and no mails:
 
 ```json
 "QuietWindows": [
@@ -70,54 +71,68 @@ In diesen täglichen Zeitfenstern wird nicht geprüft, nicht geschaltet und nich
 ]
 ```
 
-Das Ende zählt nicht mehr zum Fenster. Fenster über Mitternacht und mehrere Fenster sind möglich. **Tipp:** Lass dem Router hinten Puffer für Hochfahren und LTE-Verbindung. Sonst sieht der Dienst direkt nach dem Fenster einen Ausfall.
+The end time is not part of the window. Windows spanning midnight and multiple windows are possible. **Tip:** Leave the router some buffer at the end for booting and establishing its LTE connection. Otherwise the service sees an outage right after the window.
 
-### Mail-Benachrichtigung
+### Mail notifications
 
-Abschnitt `Mail`. Für Mails mindestens `Host`, `From` und `To` ausfüllen:
+Section `Mail`. To get mails, fill in at least `Host`, `From` and `To`:
 
-| Einstellung   | Bedeutung                                                                 |
+| Setting       | Meaning                                                                   |
 |---------------|---------------------------------------------------------------------------|
-| `Host`/`Port` | SMTP-Relay, z. B. 587 mit `StartTls` oder 465 mit `SslOnConnect`, intern oft 25 mit `None` |
-| `Username`/`Password` | leer lassen bei einem Relay ohne Anmeldung                        |
-| `To`          | Liste, z. B. `[ "a@example.com", "b@example.com" ]`                       |
-| `NotifyOn…`   | Neustart, Internet wieder da (mit Ausfalldauer), Problem (z. B. Shelly nicht erreichbar, Limit erreicht) |
+| `Host`/`Port` | SMTP relay, e.g. 587 with `StartTls` or 465 with `SslOnConnect`; internal relays often use 25 with `None` |
+| `Username`/`Password` | leave empty for a relay without authentication                    |
+| `To`          | list, e.g. `[ "a@example.com", "b@example.com" ]`                         |
+| `NotifyOn…`   | restart, internet back (with outage duration), problem (e.g. Shelly unreachable, limit reached) |
 
-**Warteschlange:** Jede Mail wird zuerst als Datei unter `C:\ProgramData\ShellyWatchdog\mailqueue\` gespeichert. Der Versand wird alle `RetryIntervalSeconds` versucht und sofort, wenn das Internet zurück ist. Die Warteschlange übersteht Dienst- und Rechner-Neustarts. Mails älter als `MaxAgeDays` werden verworfen.
+**Queue:** Every mail is first stored as a file under `C:\ProgramData\ShellyWatchdog\mailqueue\`. Delivery is attempted every `RetryIntervalSeconds` and immediately once the internet is back. The queue survives service and machine restarts. Mails older than `MaxAgeDays` are discarded.
 
-**Passwort:** `install.ps1` beschränkt die Leserechte auf `appsettings.json` auf Administratoren und SYSTEM.
+## Command-line switches
+
+`ShellyWatchdog.exe` can also be run from a console, for example to try something out without the service:
+
+| Switch       | Effect                                                              |
+|--------------|---------------------------------------------------------------------|
+| `--testmail` | only sends a test mail directly (bypassing the queue), then exits   |
+| `--test`     | test mode, never switches (mails get `[TEST]` in the subject)       |
+| `--simulate` | simulate an internet outage                                         |
+| `--once`     | a single check run, then exits (waits up to 60 s for mail delivery) |
+
+Without switches the program runs live and continuously (Ctrl+C stops it). `--Watchdog:DataDirectory=<folder>` uses another folder than `C:\ProgramData\ShellyWatchdog` for settings, log and queue.
 
 ## Logs
 
-- Datei: `C:\ProgramData\ShellyWatchdog\watchdog.log` (ab 5 MB wird sie nach `.old` rotiert)
-- Ereignisanzeige: Windows-Protokolle → Anwendung, Quelle `ShellyWatchdog` (nur Warnungen und Fehler)
+- File: `C:\ProgramData\ShellyWatchdog\watchdog.log` (rotated to `.old` once it exceeds 5 MB), also shown in the control app
+- Event Viewer: Windows Logs → Application, source `ShellyWatchdog` (warnings and errors only)
 
-## Entfernen
+## Building from source
 
-```
-.\uninstall.ps1
-```
-
-## Selbst bauen
-
-Dafür brauchst du das .NET 10 SDK (`winget install Microsoft.DotNet.SDK.10`).
+You need the .NET 10 SDK (`winget install Microsoft.DotNet.SDK.10`). WiX is restored from NuGet, nothing else has to be installed.
 
 ```
-dotnet publish src/ShellyWatchdog -c Release -o out/publish
-.\scripts\install.ps1 -Source out\publish
+.\scripts\build-installer.ps1 -Version 1.2.3
 ```
 
-## Releases und Versionen
+This publishes the service and the control app and builds `out\dist\ShellyWatchdog-1.2.3-setup.exe` and `out\dist\ShellyWatchdog-1.2.3-x64.msi`. For development, open `ShellyWatchdog.sln`; the service can be started from the IDE or a console and the control app connects to it like to the installed service.
 
-Jeder Push auf `main` baut über GitHub Actions automatisch ein Release `vX.Y.Z` mit der fertigen ZIP. `X.Y` kommt aus der Datei `VERSION`, `Z` wird automatisch hochgezählt. Für eine neue Minor- oder Major-Version änderst du einfach `VERSION`, z. B. auf `1.1`. Pull Requests werden nur gebaut, das ZIP hängt dann als Artefakt am Workflow-Lauf.
+The installer is built with WiX Toolset 5. Newer WiX versions (6 and later) ask commercial users for a maintenance fee; check their terms before upgrading.
 
-## Projektstruktur
+## Releases and versions
+
+Every push to `main` automatically builds a release `vX.Y.Z` with the setup and the MSI via GitHub Actions. `X.Y` comes from the `VERSION` file, `Z` is incremented automatically. For a new minor or major version, simply change `VERSION`, e.g. to `1.1`. Pull requests are only built; setup and MSI are then attached to the workflow run as an artifact.
+
+The setup downloads a fixed .NET runtime version when none is installed. To move it to a newer patch, update the five values at the top of `installer\ShellyWatchdog.Bundle\Bundle.wxs`.
+
+## Project structure
 
 ```
-src/ShellyWatchdog/            Dienst (.NET 10 Worker Service)
-scripts/install.ps1            Dienst installieren/aktualisieren
-scripts/uninstall.ps1          Dienst entfernen
-scripts/ShellyWatchdog-legacy.ps1   ursprüngliches PowerShell-Script (ohne Mail)
-.github/workflows/             Build & Release
-VERSION                        Major.Minor für die automatische Versionierung
+src/ShellyWatchdog/            service (.NET 10 Worker Service)
+src/ShellyWatchdog.Gui/        control app (WPF)
+src/ShellyWatchdog.Shared/     settings and control protocol used by both
+installer/ShellyWatchdog.Msi/      MSI: service, control app, start menu entry
+installer/ShellyWatchdog.Bundle/   setup .exe: .NET runtime check + MSI
+scripts/build-installer.ps1    builds everything into out/dist
+scripts/uninstall.ps1          removes a service installed with the former install.ps1
+scripts/ShellyWatchdog-legacy.ps1   original PowerShell script (without mail)
+.github/workflows/             build & release
+VERSION                        Major.Minor for automatic versioning
 ```

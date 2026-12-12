@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:netfx="http://wixtoolset.org/schemas/v4/wxs/netfx"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+
+  <!-- Never change the UpgradeCode: it is how a new version finds and replaces the installed one -->
+  <Package Name="ShellyWatchdog" Manufacturer="ShellyWatchdog" Version="$(var.AppVersion)"
+           UpgradeCode="D6013EF1-FDDA-4C3D-802A-16FD03778E2C" Scope="perMachine" Compressed="yes">
+
+    <SummaryInformation Description="Restarts the router through a Shelly Plug when the internet is down" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of ShellyWatchdog is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="AppIcon.ico" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+
+    <!--
+      Dependency: service and control app use the installed .NET 10 Desktop Runtime (which includes the
+      base runtime the service needs). The setup .exe installs it when missing; the bare MSI only checks.
+      The check puts 0 into the property if a suitable runtime is there.
+    -->
+    <netfx:DotNetCompatibilityCheck Property="DOTNETDESKTOPCHECK" RuntimeType="desktop" Platform="x64"
+                                    RollForward="minor" Version="10.0.0" />
+    <Launch Condition="Installed OR DOTNETDESKTOPCHECK = &quot;0&quot;"
+            Message="ShellyWatchdog needs the .NET 10 Desktop Runtime (x64), which is not installed. Use the ShellyWatchdog setup (.exe), which installs it for you, or get it from https://dotnet.microsoft.com/download/dotnet/10.0 and run this installer again." />
+
+    <!--
+      Delayed automatic start: after a power failure the computer is up before the router is, and the
+      watchdog must not restart a router that is still booting. Windows Installer cannot set this
+      reliably itself, so sc.exe does it right after the service was created.
+    -->
+    <SetProperty Id="SetDelayedStart" Sequence="execute" Before="SetDelayedStart"
+                 Value="&quot;[System64Folder]sc.exe&quot; config ShellyWatchdog start= delayed-auto" />
+    <CustomAction Id="SetDelayedStart" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="SetDelayedStart" After="InstallServices" Condition="NOT REMOVE" />
+    </InstallExecuteSequence>
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="ShellyWatchdog" />
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="ShellyWatchdog" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+    </Feature>
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+
+      <!-- The Windows service. Settings, log and mail queue live in C:\ProgramData\ShellyWatchdog and survive upgrades. -->
+      <Component Id="Service">
+        <File Id="ServiceExe" Source="$(var.ServiceDir)\ShellyWatchdog.exe" KeyPath="yes" />
+        <ServiceInstall Id="ServiceInstall" Name="ShellyWatchdog" DisplayName="Shelly Internet Watchdog"
+                        Description="Checks the internet connection and restarts the router via a Shelly Plug."
+                        Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem" Vital="yes">
+          <!-- Restart 60 s after a crash -->
+          <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart"
+                              ThirdFailureActionType="restart" RestartServiceDelayInSeconds="60" ResetPeriodInDays="1" />
+        </ServiceInstall>
+        <ServiceControl Id="ServiceControl" Name="ShellyWatchdog" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+      </Component>
+
+      <Component Id="ServiceAppSettings">
+        <File Id="ServiceAppSettings" Source="$(var.ServiceDir)\appsettings.json" KeyPath="yes" />
+      </Component>
+
+      <!-- The control app, with a start menu entry for all users -->
+      <Component Id="ControlApp">
+        <File Id="ControlAppExe" Source="$(var.GuiDir)\ShellyWatchdogGui.exe" KeyPath="yes">
+          <Shortcut Id="ControlAppShortcut" Directory="ProgramMenuFolder" Name="ShellyWatchdog"
+                    Description="Status and settings of the Shelly Internet Watchdog"
+                    WorkingDirectory="INSTALLFOLDER" Icon="AppIcon.ico" Advertise="yes" />
+        </File>
+      </Component>
+
+    </ComponentGroup>
+  </Package>
+</Wix>

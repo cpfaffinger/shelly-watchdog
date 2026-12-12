@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal"
+     xmlns:netfx="http://wixtoolset.org/schemas/v4/wxs/netfx">
+
+  <!--
+    The runtime the setup installs when none is found. Any installed 10.x counts as present, so this only
+    decides what a computer without it gets. To move to a newer patch, take url and hash (SHA-512) of
+    windowsdesktop-runtime-win-x64.exe from
+    https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json
+    and the size in bytes from the download (Content-Length).
+  -->
+  <?define RuntimeVersion = "10.0.16" ?>
+  <?define RuntimeFile = "windowsdesktop-runtime-10.0.16-win-x64.exe" ?>
+  <?define RuntimeUrl = "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/10.0.16/windowsdesktop-runtime-10.0.16-win-x64.exe" ?>
+  <?define RuntimeSha512 = "1e4789b5cae57483bf4f2f1e8fe7580e0fec466fb440eefd39230765b2eed77f32bcbe661ca3bc68450446ffb082798c3e628a0388f53096a738a464bf13d58d" ?>
+  <?define RuntimeSize = "60025416" ?>
+
+  <!-- Never change the UpgradeCode: it is how a new setup finds and replaces the installed one -->
+  <Bundle Name="ShellyWatchdog" Manufacturer="ShellyWatchdog" Version="$(var.AppVersion)"
+          UpgradeCode="A1A8EAB4-B374-408E-A4BC-89475B03029E" IconSourceFile="$(var.IconFile)">
+
+    <BootstrapperApplication>
+      <!-- An empty LicenseUrl hides the license link: there is nothing to accept -->
+      <bal:WixStandardBootstrapperApplication Theme="hyperlinkLicense" LicenseUrl="" ShowVersion="yes" />
+    </BootstrapperApplication>
+
+    <!-- Dependency detection: newest installed .NET 10 Desktop Runtime (x64), empty if there is none -->
+    <netfx:DotNetCoreSearch Id="DesktopRuntimeSearch" RuntimeType="desktop" Platform="x64" MajorVersion="10"
+                            Variable="DOTNET_DESKTOP_RUNTIME" />
+
+    <Chain>
+      <!-- Downloaded only when needed; a copy of the file next to the setup .exe is used instead (offline install) -->
+      <ExePackage Id="DotNetDesktopRuntime" DisplayName=".NET $(var.RuntimeVersion) Desktop Runtime (x64)"
+                  DetectCondition="DOTNET_DESKTOP_RUNTIME &gt;= v10.0.0"
+                  InstallArguments="/install /quiet /norestart" RepairArguments="/repair /quiet /norestart"
+                  Permanent="yes" PerMachine="yes" Vital="yes" Protocol="burn" Cache="remove">
+        <ExePackagePayload Name="$(var.RuntimeFile)" DownloadUrl="$(var.RuntimeUrl)"
+                           Hash="$(var.RuntimeSha512)" Size="$(var.RuntimeSize)"
+                           ProductName="Microsoft Windows Desktop Runtime - $(var.RuntimeVersion) (x64)"
+                           Description="Microsoft Windows Desktop Runtime - $(var.RuntimeVersion) (x64)"
+                           Version="$(var.RuntimeVersion)" />
+        <ExitCode Value="3010" Behavior="scheduleReboot" />
+        <ExitCode Value="1641" Behavior="scheduleReboot" />
+      </ExePackage>
+
+      <MsiPackage Id="ShellyWatchdog" SourceFile="$(var.MsiPath)" Vital="yes" />
+    </Chain>
+  </Bundle>
+</Wix>
