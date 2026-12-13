@@ -29,15 +29,16 @@ Good to know:
 
 The app runs in your own session and talks to the service over a local named pipe. Everybody who is logged on can see the status. Changing settings, switching the plug and starting or stopping the service need administrator rights; the app restarts itself with the usual Windows prompt when you click **Restart as administrator**.
 
-| Tab | What you do there |
-|-----|-------------------|
-| Overview | Current state, last and next check, failures, restarts, plug and mail state. **Check now** runs a check immediately. |
+| Page | What you do there |
+|------|-------------------|
+| Overview | Current state at a glance: last check, failed checks, restarts, plug and mail state. **Check now** runs a check immediately. |
 | Plug | Address, relay and login of the plug. **Scan network** finds Shelly devices, **Test connection** shows model, relay state and what the plug does after a power loss, and the switch buttons try it out. |
-| Detection | Ping and HTTP targets with **Test targets now**, the rules (intervals, failure threshold, restart limit), quiet windows, test mode. |
+| Detection | Ping and HTTP targets, and **Test targets now** to see which of them answer. |
+| Rules & quiet times | Intervals, failure threshold and restart limit; the daily quiet times (for a router that restarts itself on a schedule); test mode. |
 | Mail | Mail server, recipients, which events send a mail, **Send test mail**. |
 | Log | The end of the service's log file. |
 
-**Apply changes** saves everything; the service uses the new values at once, without a restart. The test buttons work with what is on screen, so you can try a plug or a mail server before saving. Passwords are never sent to the app: leave a password field empty to keep the stored one.
+Every page fits into the window without scrolling. **Apply changes** saves everything; the service uses the new values at once, without a restart. The test buttons work with what is on screen, so you can try a plug or a mail server before saving. Passwords are never sent to the app: leave a password field empty to keep the stored one.
 
 Switching the plug from the app is logged, and the service then waits for the router to come back instead of treating the reboot as an outage.
 

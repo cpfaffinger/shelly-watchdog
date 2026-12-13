@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Reflection;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -28,8 +29,8 @@ public sealed class MainViewModel : ObservableObject
         RestartServiceCommand = new AsyncCommand(RestartServiceAsync, () => CanControlService && ServiceState == ServiceRunState.Running);
         ElevateCommand = new AsyncCommand(ElevateAsync);
         CheckNowCommand = new AsyncCommand(CheckNowAsync, () => CanEdit && !IsBusy);
-        ApplyCommand = new AsyncCommand(ApplyAsync, () => CanEdit && !IsBusy);
-        DiscardCommand = new AsyncCommand(DiscardAsync, () => IsConnected && !IsBusy);
+        ApplyCommand = new AsyncCommand(ApplyAsync, () => CanEdit && !IsBusy && HasChanges);
+        DiscardCommand = new AsyncCommand(DiscardAsync, () => IsConnected && !IsBusy && HasChanges);
         TestTargetsCommand = new AsyncCommand(TestTargetsAsync, () => CanEdit && !IsBusy);
         DiscoverCommand = new AsyncCommand(DiscoverAsync, () => CanEdit && !IsBusy);
         UseSelectedDeviceCommand = new AsyncCommand(UseSelectedDeviceAsync, () => CanEdit && SelectedDevice != null);
@@ -39,6 +40,11 @@ public sealed class MainViewModel : ObservableObject
         PowerCycleCommand = new AsyncCommand(() => SwitchAsync(ShellySwitchAction.PowerCycle), () => CanEdit && !IsBusy);
         SendTestMailCommand = new AsyncCommand(SendTestMailAsync, () => CanEdit && !IsBusy);
         RefreshLogCommand = new AsyncCommand(() => RefreshLogAsync(quiet: false), () => IsConnected);
+
+        // WPF asks after every input whether buttons are still available: the moment to compare with the stored settings.
+        // The event only keeps a weak reference, hence the field.
+        _requeryHandler = (_, _) => UpdateHasChanges();
+        CommandManager.RequerySuggested += _requeryHandler;
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _timer.Tick += async (_, _) => await PollAsync();
@@ -147,17 +153,20 @@ public sealed class MainViewModel : ObservableObject
     public string SubHeadline => Status == null && ConnectionProblem != null && ServiceState == ServiceRunState.Running
         ? ConnectionProblem
         : "";
+    public bool HasSubHeadline => SubHeadline.Length > 0;
 
     // Rows of the overview
-    public string LastCheckText => Status is { LastCheckAt: { } t } s
-        ? $"{Time(t)}  ({(s.LastCheckOk == true ? "OK" : "failed")}, {Ago(t)})"
-        : "–";
+    // Figures at the top of the overview: a value and a line below it
+    public string LastCheckValue => Status?.LastCheckAt is { } t ? Time(t) : "–";
+    public string LastCheckDetail => Status is { LastCheckAt: { } t } s ? $"{(s.LastCheckOk == true ? "OK" : "failed")}, {Ago(t)}" : "not checked yet";
+    public string LastOnlineValue => Status?.LastOnlineAt is { } t ? Time(t) : "–";
+    public string LastOnlineDetail => Status?.LastOnlineAt is { } t ? Ago(t) : "not seen yet";
+    public string FailuresValue => Status is { } s ? $"{s.ConsecutiveFailures} of {s.FailThreshold}" : "–";
+    public string CyclesValue => Status is { } s ? $"{s.CyclesLastHour} of {s.MaxCyclesPerHour}" : "–";
+
     public string NextCheckText => Status?.NextCheckAt is { } t ? Time(t) : "–";
-    public string LastOnlineText => Status?.LastOnlineAt is { } t ? $"{Time(t)}  ({Ago(t)})" : "–";
-    public string FailuresText => Status is { } s ? $"{s.ConsecutiveFailures} of {s.FailThreshold} in a row" : "–";
     public string OutageText => Status?.OutageSince is { } t ? $"since {Time(t)}  ({Ago(t)})" : "none";
     public string LastResetText => Status is { LastResetAt: { } t } s ? $"{Time(t)}  ({s.ResetsInOutage} in this outage)" : "–";
-    public string CyclesText => Status is { } s ? $"{s.CyclesLastHour} of max. {s.MaxCyclesPerHour}" : "–";
     public string ProblemText => Status?.LastProblem ?? "none";
 
     public string PlugText
@@ -195,8 +204,9 @@ public sealed class MainViewModel : ObservableObject
                  {
                      nameof(ServiceState), nameof(Status), nameof(IsConnected), nameof(CanEdit), nameof(CanControlService), nameof(AdminBannerText),
                      nameof(IsTestMode), nameof(ServiceStateText), nameof(Headline), nameof(HeadlineBrush), nameof(SubHeadline),
-                     nameof(LastCheckText), nameof(NextCheckText), nameof(LastOnlineText), nameof(FailuresText),
-                     nameof(OutageText), nameof(LastResetText), nameof(CyclesText), nameof(ProblemText), nameof(PlugText),
+                     nameof(HasSubHeadline), nameof(LastCheckValue), nameof(LastCheckDetail), nameof(LastOnlineValue),
+                     nameof(LastOnlineDetail), nameof(FailuresValue), nameof(CyclesValue), nameof(NextCheckText),
+                     nameof(OutageText), nameof(LastResetText), nameof(ProblemText), nameof(PlugText),
                      nameof(MailText), nameof(ModeText), nameof(VersionText), nameof(SettingsPathText), nameof(LogPathText),
                      nameof(CallerText)
                  })
@@ -373,6 +383,18 @@ public sealed class MainViewModel : ObservableObject
     private string _mailPasswordHint = "";
     public string MailPasswordHint { get => _mailPasswordHint; private set => Set(ref _mailPasswordHint, value); }
 
+    // What the service has stored, to tell whether something on screen differs from it
+    private string _storedSnapshot = "";
+    private readonly EventHandler _requeryHandler;
+
+    private bool _hasChanges;
+    /// <summary>Something on screen differs from the stored settings and is not saved yet.</summary>
+    public bool HasChanges { get => _hasChanges; private set => Set(ref _hasChanges, value); }
+
+    private string Snapshot() => JsonSerializer.Serialize(BuildSettings());
+
+    private void UpdateHasChanges() => HasChanges = _settingsLoaded && Snapshot() != _storedSnapshot;
+
     private void LoadDraft(SettingsDto dto)
     {
         var s = dto.Settings;
@@ -389,6 +411,8 @@ public sealed class MainViewModel : ObservableObject
         PasswordsReset?.Invoke();
         Draft = s;
         _settingsLoaded = true;
+        _storedSnapshot = Snapshot();
+        HasChanges = false;
     }
 
     private async Task LoadSettingsAsync()

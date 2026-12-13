@@ -2,52 +2,66 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="ShellyWatchdog" Icon="Assets/app.ico"
-        Width="900" Height="760" MinWidth="760" MinHeight="560"
-        WindowStartupLocation="CenterScreen" UseLayoutRounding="True">
+        Width="1100" Height="740" MinWidth="1000" MinHeight="700"
+        Background="{StaticResource WindowBrush}" Foreground="{StaticResource TextBrush}" FontSize="13"
+        WindowStartupLocation="CenterScreen" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+    <!--
+        Every page fits into the window without scrolling (down to MinWidth x MinHeight): panels sit next to
+        each other, and only tables and the log scroll inside themselves. Keep that in mind when adding fields.
+    -->
     <DockPanel>
 
         <!-- Shown while the app is not running as administrator -->
-        <Border DockPanel.Dock="Top" Background="#FFF4CE" BorderBrush="#E5D08A" BorderThickness="0,0,0,1" Padding="12,8"
+        <Border DockPanel.Dock="Top" Background="#FFF4CE" BorderBrush="#E5D08A" BorderThickness="0,0,0,1" Padding="16,6"
                 Visibility="{Binding ShowAdminBanner, Converter={StaticResource BoolToVisibility}}">
             <DockPanel>
                 <Button DockPanel.Dock="Right" Content="Restart as administrator" Command="{Binding ElevateCommand}" Margin="12,0,0,0" />
-                <TextBlock VerticalAlignment="Center" TextWrapping="Wrap"
-                           Text="{Binding AdminBannerText}" />
+                <TextBlock VerticalAlignment="Center" TextWrapping="Wrap" Text="{Binding AdminBannerText}" />
             </DockPanel>
         </Border>
 
         <!-- Headline: what is going on right now, and the service buttons -->
-        <Border DockPanel.Dock="Top" Padding="14,12" BorderBrush="#DDDDDD" BorderThickness="0,0,0,1">
+        <Border DockPanel.Dock="Top" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="16,10">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding ServiceStateText}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                    <Border Background="{StaticResource WindowBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="11"
+                            Padding="10,2" Margin="0,0,12,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding ServiceStateText}" FontSize="12" />
+                    </Border>
                     <Button Content="Start" Command="{Binding StartServiceCommand}" />
                     <Button Content="Stop" Command="{Binding StopServiceCommand}" />
                     <Button Content="Restart" Command="{Binding RestartServiceCommand}" Margin="0" />
                 </StackPanel>
-                <Ellipse DockPanel.Dock="Left" Width="18" Height="18" Fill="{Binding HeadlineBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <Ellipse DockPanel.Dock="Left" Width="16" Height="16" Fill="{Binding HeadlineBrush}" VerticalAlignment="Center" Margin="2,0,12,0" />
                 <StackPanel VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="{Binding Headline}" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <Border Background="#186EC4" CornerRadius="3" Padding="6,1" Margin="10,0,0,0" VerticalAlignment="Center"
+                        <TextBlock Text="{Binding Headline}" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <Border Background="{StaticResource AccentBrush}" CornerRadius="3" Padding="6,1" Margin="10,1,0,0" VerticalAlignment="Center"
                                 Visibility="{Binding IsTestMode, Converter={StaticResource BoolToVisibility}}">
                             <TextBlock Text="TEST MODE" Foreground="White" FontWeight="SemiBold" FontSize="11" />
                         </Border>
                     </StackPanel>
-                    <TextBlock Text="{Binding SubHeadline}" Style="{StaticResource Hint}" Margin="0" />
+                    <TextBlock Text="{Binding SubHeadline}" Style="{StaticResource Hint}" Margin="0"
+                               Visibility="{Binding HasSubHeadline, Converter={StaticResource BoolToVisibility}}" />
                 </StackPanel>
             </DockPanel>
         </Border>
 
         <!-- Save bar -->
-        <Border DockPanel.Dock="Bottom" Padding="12,8" BorderBrush="#DDDDDD" BorderThickness="0,1,0,0" Background="#F6F6F6">
+        <Border DockPanel.Dock="Bottom" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="16,9">
             <DockPanel>
-                <Button DockPanel.Dock="Left" Content="Apply changes" Command="{Binding ApplyCommand}" FontWeight="SemiBold" />
+                <Button DockPanel.Dock="Left" Content="Apply changes" Command="{Binding ApplyCommand}" Style="{StaticResource Primary}" />
                 <Button DockPanel.Dock="Left" Content="Discard changes" Command="{Binding DiscardCommand}" Margin="0,0,14,0" />
-                <TextBlock Text="{Binding Message}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Message}">
+                <Border DockPanel.Dock="Left" Background="#FFF4CE" BorderBrush="#E5D08A" BorderThickness="1" CornerRadius="11" Padding="10,2"
+                        Margin="0,0,14,0" VerticalAlignment="Center"
+                        Visibility="{Binding HasChanges, Converter={StaticResource BoolToVisibility}}">
+                    <TextBlock Text="Unsaved changes" FontSize="12" />
+                </Border>
+                <TextBlock Text="{Binding Message}" VerticalAlignment="Center" TextWrapping="Wrap" MaxHeight="34"
+                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Message}">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock">
-                            <Setter Property="Foreground" Value="#333333" />
+                            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding MessageIsError}" Value="True">
                                     <Setter Property="Foreground" Value="#C42B1C" />
@@ -59,239 +73,466 @@
             </DockPanel>
         </Border>
 
-        <TabControl Margin="10" Padding="12">
+        <TabControl Style="{StaticResource Navigation}" Padding="18,16">
 
             <!-- ============================ Overview ============================ -->
-            <TabItem Header="Overview">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel>
-                        <GroupBox Header="Internet">
+            <TabItem Header="Overview" Tag="&#xE80F;">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="12" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Style="{StaticResource Tile}">
                             <StackPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Last check" /><TextBlock Style="{StaticResource Value}" Text="{Binding LastCheckText}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Next check" /><TextBlock Style="{StaticResource Value}" Text="{Binding NextCheckText}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Last time reachable" /><TextBlock Style="{StaticResource Value}" Text="{Binding LastOnlineText}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Failed checks" /><TextBlock Style="{StaticResource Value}" Text="{Binding FailuresText}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Outage" /><TextBlock Style="{StaticResource Value}" Text="{Binding OutageText}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Last router restart" /><TextBlock Style="{StaticResource Value}" Text="{Binding LastResetText}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Restarts in the last hour" /><TextBlock Style="{StaticResource Value}" Text="{Binding CyclesText}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Problem" /><TextBlock Style="{StaticResource Value}" Text="{Binding ProblemText}" /></DockPanel>
-                                <Button Content="Check now" Command="{Binding CheckNowCommand}" HorizontalAlignment="Left" Margin="0,8,0,0" />
+                                <TextBlock Style="{StaticResource TileLabel}" Text="Last check" />
+                                <TextBlock Style="{StaticResource TileValue}" Text="{Binding LastCheckValue}" />
+                                <TextBlock Style="{StaticResource TileDetail}" Text="{Binding LastCheckDetail}" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="2" Style="{StaticResource Tile}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource TileLabel}" Text="Internet last reachable" />
+                                <TextBlock Style="{StaticResource TileValue}" Text="{Binding LastOnlineValue}" />
+                                <TextBlock Style="{StaticResource TileDetail}" Text="{Binding LastOnlineDetail}" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="4" Style="{StaticResource Tile}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource TileLabel}" Text="Failed checks" />
+                                <TextBlock Style="{StaticResource TileValue}" Text="{Binding FailuresValue}" />
+                                <TextBlock Style="{StaticResource TileDetail}" Text="in a row" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="6" Style="{StaticResource Tile}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource TileLabel}" Text="Router restarts" />
+                                <TextBlock Style="{StaticResource TileValue}" Text="{Binding CyclesValue}" />
+                                <TextBlock Style="{StaticResource TileDetail}" Text="in the last hour" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <Grid Grid.Row="2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="1.35*" />
+                        </Grid.ColumnDefinitions>
+                        <GroupBox Grid.Column="0" Header="Internet">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Bottom" Content="Check now" Command="{Binding CheckNowCommand}" HorizontalAlignment="Left" Margin="0,10,0,0" />
+                                <StackPanel>
+                                    <DockPanel Style="{StaticResource Line}"><TextBlock Style="{StaticResource Key}" Width="120" Text="Next check" /><TextBlock Style="{StaticResource Value}" Text="{Binding NextCheckText}" /></DockPanel>
+                                    <DockPanel Style="{StaticResource Line}"><TextBlock Style="{StaticResource Key}" Width="120" Text="Outage" /><TextBlock Style="{StaticResource Value}" Text="{Binding OutageText}" /></DockPanel>
+                                    <DockPanel Style="{StaticResource Line}"><TextBlock Style="{StaticResource Key}" Width="120" Text="Last router restart" /><TextBlock Style="{StaticResource Value}" Text="{Binding LastResetText}" /></DockPanel>
+                                    <DockPanel Style="{StaticResource Line}"><TextBlock Style="{StaticResource Key}" Width="120" Text="Problem" /><TextBlock Style="{StaticResource Value}" Text="{Binding ProblemText}" /></DockPanel>
+                                </StackPanel>
+                            </DockPanel>
+                        </GroupBox>
+                        <GroupBox Grid.Column="2" Header="Watchdog">
+                            <StackPanel>
+                                <DockPanel Style="{StaticResource Line}"><TextBlock Style="{StaticResource Key}" Text="Mode" /><TextBlock Style="{StaticResource Value}" Text="{Binding ModeText}" /></DockPanel>
+                                <DockPanel Style="{StaticResource Line}"><TextBlock Style="{StaticResource Key}" Text="Plug" /><TextBlock Style="{StaticResource Value}" Text="{Binding PlugText}" /></DockPanel>
+                                <DockPanel Style="{StaticResource Line}"><TextBlock Style="{StaticResource Key}" Text="Mail notifications" /><TextBlock Style="{StaticResource Value}" Text="{Binding MailText}" /></DockPanel>
+                                <DockPanel Style="{StaticResource Line}"><TextBlock Style="{StaticResource Key}" Text="Version" /><TextBlock Style="{StaticResource Value}" Text="{Binding VersionText}" /></DockPanel>
+                                <DockPanel Style="{StaticResource Line}"><TextBlock Style="{StaticResource Key}" Text="Settings file" /><TextBlock Style="{StaticResource Value}" Text="{Binding SettingsPathText}" /></DockPanel>
+                                <DockPanel Style="{StaticResource Line}"><TextBlock Style="{StaticResource Key}" Text="Log file" /><TextBlock Style="{StaticResource Value}" Text="{Binding LogPathText}" /></DockPanel>
+                                <DockPanel Style="{StaticResource Line}"><TextBlock Style="{StaticResource Key}" Text="Connected as" /><TextBlock Style="{StaticResource Value}" Text="{Binding CallerText}" /></DockPanel>
                             </StackPanel>
                         </GroupBox>
-                        <GroupBox Header="Watchdog">
-                            <StackPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Mode" /><TextBlock Style="{StaticResource Value}" Text="{Binding ModeText}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Plug" /><TextBlock Style="{StaticResource Value}" Text="{Binding PlugText}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Mail notifications" /><TextBlock Style="{StaticResource Value}" Text="{Binding MailText}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Version" /><TextBlock Style="{StaticResource Value}" Text="{Binding VersionText}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Settings file" /><TextBlock Style="{StaticResource Value}" Text="{Binding SettingsPathText}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Log file" /><TextBlock Style="{StaticResource Value}" Text="{Binding LogPathText}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Connected as" /><TextBlock Style="{StaticResource Value}" Text="{Binding CallerText}" /></DockPanel>
-                            </StackPanel>
-                        </GroupBox>
-                    </StackPanel>
-                </ScrollViewer>
+                    </Grid>
+                </Grid>
             </TabItem>
 
             <!-- ============================ Plug ============================ -->
-            <TabItem Header="Plug">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel IsEnabled="{Binding CanEdit}">
-                        <GroupBox Header="Plug the router is connected to">
-                            <StackPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Address (IP or host name)" /><TextBox Text="{Binding Draft.Watchdog.ShellyIP, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Relay number" /><TextBox Style="{StaticResource Number}" Text="{Binding Draft.Watchdog.SwitchId, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="User name" /><TextBox Text="{Binding Draft.Watchdog.Username, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Password" /><PasswordBox x:Name="ShellyPassword" PasswordChanged="ShellyPassword_Changed" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}">
-                                    <TextBlock Style="{StaticResource RowLabel}" Text="" />
-                                    <StackPanel>
-                                        <TextBlock Style="{StaticResource Hint}" Text="{Binding ShellyPasswordHint}" />
-                                        <CheckBox Content="Remove the stored password" IsChecked="{Binding ClearShellyPassword}" />
-                                        <TextBlock Style="{StaticResource Hint}" Text="User name and password are only needed if a password is set on the Shelly. Gen2 and newer always use the user &quot;admin&quot;." />
-                                    </StackPanel>
-                                </DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Power off for (seconds)" /><TextBox Style="{StaticResource Number}" Text="{Binding Draft.Watchdog.OffSeconds, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="" /><TextBlock Style="{StaticResource Hint}" Text="The Shelly switches itself back on after this time. 0 means it stays off, which leaves a router on this plug without power." /></DockPanel>
-                            </StackPanel>
-                        </GroupBox>
+            <TabItem Header="Plug" Tag="&#xE7E8;">
+                <Grid IsEnabled="{Binding CanEdit}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="12" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
 
-                        <GroupBox Header="Test this plug (uses the values above, saved or not)">
-                            <StackPanel>
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                    <Button Content="Test connection" Command="{Binding ProbeCommand}" />
-                                    <Button Content="Switch on" Command="{Binding SwitchOnCommand}" />
-                                    <Button Content="Switch off" Command="{Binding SwitchOffCommand}" />
-                                    <Button Content="Power cycle" Command="{Binding PowerCycleCommand}" />
+                    <GroupBox Grid.Row="0" Header="Plug the router is connected to">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel Grid.Row="0" Grid.Column="0" Style="{StaticResource Field}">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Address (IP or host name)" />
+                                    <TextBox Text="{Binding Draft.Watchdog.ShellyIP, UpdateSourceTrigger=PropertyChanged}" />
                                 </StackPanel>
-                                <TextBlock Text="{Binding ProbeText}" TextWrapping="Wrap" />
-                                <Border Background="#FDE7E9" BorderBrush="#E8A5AA" BorderThickness="1" Padding="8,6" Margin="0,8,0,0"
+                                <StackPanel Grid.Row="0" Grid.Column="2" Style="{StaticResource Field}">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Relay number" />
+                                    <TextBox Text="{Binding Draft.Watchdog.SwitchId, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Grid.Row="0" Grid.Column="4" Style="{StaticResource Field}">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Power off for (seconds)" />
+                                    <TextBox Text="{Binding Draft.Watchdog.OffSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Grid.Row="1" Grid.Column="0" Style="{StaticResource Field}">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="User name" />
+                                    <TextBox Text="{Binding Draft.Watchdog.Username, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Grid.Row="1" Grid.Column="2" Style="{StaticResource Field}">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Password" />
+                                    <PasswordBox x:Name="ShellyPassword" PasswordChanged="ShellyPassword_Changed" />
+                                </StackPanel>
+                                <StackPanel Grid.Row="1" Grid.Column="4" Style="{StaticResource Field}">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="{Binding ShellyPasswordHint}" />
+                                    <CheckBox Content="Remove the stored password" IsChecked="{Binding ClearShellyPassword}" />
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Style="{StaticResource Hint}" Margin="0"
+                                       Text="The Shelly switches itself back on after the power-off time; 0 means it stays off, which leaves a router on this plug without power. User name and password are only needed if a password is set on the Shelly (Gen2 and newer always use the user &quot;admin&quot;)." />
+                        </StackPanel>
+                    </GroupBox>
+
+                    <Grid Grid.Row="2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="1.9*" />
+                        </Grid.ColumnDefinitions>
+
+                        <GroupBox Grid.Column="0" Header="Test this plug">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Margin="0,0,0,8" Text="Uses the values above, saved or not." />
+                                <WrapPanel DockPanel.Dock="Top">
+                                    <Button Content="Test connection" Command="{Binding ProbeCommand}" Margin="0,0,8,8" />
+                                    <Button Content="Power cycle" Command="{Binding PowerCycleCommand}" Margin="0,0,8,8" />
+                                    <Button Content="Switch on" Command="{Binding SwitchOnCommand}" Margin="0,0,8,8" />
+                                    <Button Content="Switch off" Command="{Binding SwitchOffCommand}" Margin="0,0,8,8" />
+                                </WrapPanel>
+                                <Border DockPanel.Dock="Bottom" Background="#FDE7E9" BorderBrush="#E8A5AA" BorderThickness="1" CornerRadius="4" Padding="8,6" Margin="0,8,0,0"
                                         Visibility="{Binding HasProbeWarning, Converter={StaticResource BoolToVisibility}}">
-                                    <TextBlock Text="{Binding ProbeWarning}" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding ProbeWarning}" TextWrapping="Wrap" FontSize="12" />
                                 </Border>
-                            </StackPanel>
+                                <TextBlock Text="{Binding ProbeText}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding ProbeText}" />
+                            </DockPanel>
                         </GroupBox>
 
-                        <GroupBox Header="Find plugs in the network">
-                            <StackPanel>
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                        <GroupBox Grid.Column="2" Header="Find plugs in the network">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
                                     <Button Content="Scan network" Command="{Binding DiscoverCommand}" />
                                     <Button Content="Use selected" Command="{Binding UseSelectedDeviceCommand}" />
                                 </StackPanel>
-                                <TextBlock Style="{StaticResource Hint}" Text="{Binding DiscoverSummary}" />
-                                <DataGrid ItemsSource="{Binding Devices}" SelectedItem="{Binding SelectedDevice}" AutoGenerateColumns="False"
-                                          IsReadOnly="True" SelectionMode="Single" HeadersVisibility="Column" MinHeight="90" MaxHeight="220"
-                                          GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#E5E5E5">
+                                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Margin="0,6,0,8" Text="{Binding DiscoverSummary}" />
+                                <DataGrid ItemsSource="{Binding Devices}" SelectedItem="{Binding SelectedDevice}">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Address" Binding="{Binding Ip}" Width="110" />
-                                        <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*" />
-                                        <DataGridTextColumn Header="Model" Binding="{Binding Model}" Width="*" />
-                                        <DataGridTextColumn Header="Gen" Binding="{Binding Gen}" Width="45" />
-                                        <DataGridTextColumn Header="MAC" Binding="{Binding Mac}" Width="110" />
-                                        <DataGridTextColumn Header="Firmware" Binding="{Binding Firmware}" Width="90" />
-                                        <DataGridCheckBoxColumn Header="Password" Binding="{Binding AuthRequired}" Width="70" />
+                                        <DataGridTextColumn Header="Address" Binding="{Binding Ip}" Width="100" ElementStyle="{StaticResource CellText}" />
+                                        <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="1.5*" ElementStyle="{StaticResource CellText}" />
+                                        <DataGridTextColumn Header="Model" Binding="{Binding Model}" Width="*" ElementStyle="{StaticResource CellText}" />
+                                        <DataGridCheckBoxColumn Header="Password" Binding="{Binding AuthRequired}" Width="78" />
                                     </DataGrid.Columns>
                                 </DataGrid>
-                            </StackPanel>
+                            </DockPanel>
                         </GroupBox>
-                    </StackPanel>
-                </ScrollViewer>
+                    </Grid>
+                </Grid>
             </TabItem>
 
             <!-- ============================ Detection ============================ -->
-            <TabItem Header="Detection">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel IsEnabled="{Binding CanEdit}">
-                        <GroupBox Header="Targets (one per line; the internet counts as reachable as soon as one of them answers)">
+            <TabItem Header="Detection" Tag="&#xE774;">
+                <Grid IsEnabled="{Binding CanEdit}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="12" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <GroupBox Grid.Row="0" Header="Targets">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,8" Text="One target per line. The internet counts as reachable as soon as one of them answers." />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="2.2*" />
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Ping targets" />
+                                    <TextBox Text="{Binding PingTargetsText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="92" VerticalScrollBarVisibility="Auto" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="HTTP targets (must answer with 200 or 204, without redirect)" />
+                                    <TextBox Text="{Binding HttpTargetsText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="92" VerticalScrollBarVisibility="Auto" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="4">
+                                    <StackPanel Style="{StaticResource Field}">
+                                        <TextBlock Style="{StaticResource FieldLabel}" Text="Ping timeout (ms)" />
+                                        <TextBox Text="{Binding Draft.Watchdog.PingTimeoutMs, UpdateSourceTrigger=PropertyChanged}" />
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource FieldLabel}" Text="HTTP timeout (seconds)" />
+                                        <TextBox Text="{Binding Draft.Watchdog.HttpTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </GroupBox>
+
+                    <GroupBox Grid.Row="2" Header="Test">
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                                <Button DockPanel.Dock="Left" Content="Test targets now" Command="{Binding TestTargetsCommand}" />
+                                <TextBlock Margin="4,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                           Text="{Binding TargetSummary}" ToolTip="{Binding TargetSummary}" />
+                            </DockPanel>
+                            <DataGrid ItemsSource="{Binding TargetResults}">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Kind" Binding="{Binding Kind}" Width="60" ElementStyle="{StaticResource CellText}" />
+                                    <DataGridTextColumn Header="Target" Binding="{Binding Target}" Width="2*" ElementStyle="{StaticResource CellText}" />
+                                    <DataGridTextColumn Header="Result" Binding="{Binding Result}" Width="70" ElementStyle="{StaticResource CellText}" />
+                                    <DataGridTextColumn Header="Time" Binding="{Binding Time}" Width="76" ElementStyle="{StaticResource CellText}" />
+                                    <DataGridTextColumn Header="Detail" Binding="{Binding Detail}" Width="*" ElementStyle="{StaticResource CellText}" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </GroupBox>
+                </Grid>
+            </TabItem>
+
+            <!-- ============================ Rules and quiet times ============================ -->
+            <TabItem Header="Rules &amp; quiet times" Tag="&#xE823;">
+                <Grid IsEnabled="{Binding CanEdit}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Grid Grid.Column="0">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="12" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <GroupBox Grid.Row="0" Header="Rules">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,9">
+                                    <TextBox DockPanel.Dock="Right" Width="76" VerticalAlignment="Center" Text="{Binding Draft.Watchdog.CheckIntervalSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                                    <StackPanel Margin="0,0,12,0">
+                                        <TextBlock Text="Check every (seconds)" />
+                                        <TextBlock Style="{StaticResource Hint}" Margin="0" Text="Time between two checks while the internet is reachable." />
+                                    </StackPanel>
+                                </DockPanel>
+                                <DockPanel Margin="0,0,0,9">
+                                    <TextBox DockPanel.Dock="Right" Width="76" VerticalAlignment="Center" Text="{Binding Draft.Watchdog.FailThreshold, UpdateSourceTrigger=PropertyChanged}" />
+                                    <StackPanel Margin="0,0,12,0">
+                                        <TextBlock Text="Failed checks until outage" />
+                                        <TextBlock Style="{StaticResource Hint}" Margin="0" Text="This many checks in a row must fail before the router is restarted." />
+                                    </StackPanel>
+                                </DockPanel>
+                                <DockPanel Margin="0,0,0,9">
+                                    <TextBox DockPanel.Dock="Right" Width="76" VerticalAlignment="Center" Text="{Binding Draft.Watchdog.RetryIntervalSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                                    <StackPanel Margin="0,0,12,0">
+                                        <TextBlock Text="Retry after a failure (seconds)" />
+                                        <TextBlock Style="{StaticResource Hint}" Margin="0" Text="Time until the next check after a failed one." />
+                                    </StackPanel>
+                                </DockPanel>
+                                <DockPanel Margin="0,0,0,9">
+                                    <TextBox DockPanel.Dock="Right" Width="76" VerticalAlignment="Center" Text="{Binding Draft.Watchdog.BootWaitSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                                    <StackPanel Margin="0,0,12,0">
+                                        <TextBlock Text="Wait after a restart (seconds)" />
+                                        <TextBlock Style="{StaticResource Hint}" Margin="0" Text="Time the router gets to come back before the checks continue." />
+                                    </StackPanel>
+                                </DockPanel>
+                                <DockPanel>
+                                    <TextBox DockPanel.Dock="Right" Width="76" VerticalAlignment="Center" Text="{Binding Draft.Watchdog.MaxCyclesPerHour, UpdateSourceTrigger=PropertyChanged}" />
+                                    <StackPanel Margin="0,0,12,0">
+                                        <TextBlock Text="Max. restarts per hour" />
+                                        <TextBlock Style="{StaticResource Hint}" Margin="0" Text="Stops a restart loop when restarting the router does not help." />
+                                    </StackPanel>
+                                </DockPanel>
+                            </StackPanel>
+                        </GroupBox>
+                        <GroupBox Grid.Row="2" Header="Test mode">
+                            <StackPanel>
+                                <CheckBox IsChecked="{Binding Draft.Watchdog.TestMode}">
+                                    <TextBlock TextWrapping="Wrap" Text="Everything runs for real, but the plug is never switched" />
+                                </CheckBox>
+                                <CheckBox IsChecked="{Binding Draft.Watchdog.SimulateOutage}">
+                                    <TextBlock TextWrapping="Wrap" Text="Simulate an outage (only in test mode): every check fails, to try out the whole sequence" />
+                                </CheckBox>
+                            </StackPanel>
+                        </GroupBox>
+                    </Grid>
+
+                    <GroupBox Grid.Column="2" Header="Quiet times">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Margin="0,0,0,8"
+                                       Text="Every day during these times nothing is checked, the router is not restarted and no mail is sent. Use this for a router that restarts itself on a schedule." />
+                            <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Hint}" Margin="0,6,0,0"
+                                       Text="One time span per line as HH:mm-HH:mm, for example 04:58-05:10. The end time itself is no longer quiet; a span may cross midnight." />
+                            <TextBox Text="{Binding QuietWindowsText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" />
+                        </DockPanel>
+                    </GroupBox>
+                </Grid>
+            </TabItem>
+
+            <!-- ============================ Mail ============================ -->
+            <TabItem Header="Mail" Tag="&#xE715;">
+                <Grid IsEnabled="{Binding CanEdit}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <GroupBox Grid.Column="0" Header="Mail server">
+                        <StackPanel>
+                            <CheckBox Content="Send mail notifications" IsChecked="{Binding Draft.Mail.Enabled}" Margin="0,0,0,8" />
+                            <StackPanel Style="{StaticResource Field}">
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="SMTP server" />
+                                <TextBox Text="{Binding Draft.Mail.Host, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="1.6*" />
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Port" />
+                                    <TextBox Text="{Binding Draft.Mail.Port, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Encryption" />
+                                    <ComboBox ItemsSource="{Binding SecurityModes}" SelectedItem="{Binding Draft.Mail.Security}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="4">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Timeout (s)" />
+                                    <TextBox Text="{Binding Draft.Mail.TimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,10" Text="Usually 587 with StartTls or 465 with SslOnConnect; internal relays often use 25 with None." />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="User name" />
+                                    <TextBox Text="{Binding Draft.Mail.Username, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Password" />
+                                    <PasswordBox x:Name="MailPassword" PasswordChanged="MailPassword_Changed" />
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0" Text="{Binding MailPasswordHint}" />
+                            <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,4" Text="Leave user name and password empty for a relay without login." />
+                            <CheckBox Content="Remove the stored password" IsChecked="{Binding ClearMailPassword}" />
+                            <CheckBox IsChecked="{Binding Draft.Mail.IgnoreCertificateErrors}">
+                                <TextBlock TextWrapping="Wrap" Text="Accept invalid certificates (only for internal relays with a self-signed certificate)" />
+                            </CheckBox>
+                        </StackPanel>
+                    </GroupBox>
+
+                    <Grid Grid.Column="2">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="12" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <GroupBox Grid.Row="0" Header="Message">
                             <StackPanel>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="12" />
-                                        <ColumnDefinition Width="2*" />
+                                        <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0">
-                                        <TextBlock Text="Ping targets" Margin="0,0,0,3" />
-                                        <TextBox Text="{Binding PingTargetsText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="92" VerticalScrollBarVisibility="Auto" />
+                                    <StackPanel Grid.Column="0" Style="{StaticResource Field}">
+                                        <TextBlock Style="{StaticResource FieldLabel}" Text="Sender address" />
+                                        <TextBox Text="{Binding Draft.Mail.From, UpdateSourceTrigger=PropertyChanged}" />
                                     </StackPanel>
-                                    <StackPanel Grid.Column="2">
-                                        <TextBlock Text="HTTP targets (must answer with 200 or 204, without redirect)" Margin="0,0,0,3" />
-                                        <TextBox Text="{Binding HttpTargetsText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="92" VerticalScrollBarVisibility="Auto" />
+                                    <StackPanel Grid.Column="2" Style="{StaticResource Field}">
+                                        <TextBlock Style="{StaticResource FieldLabel}" Text="Subject prefix" />
+                                        <TextBox Text="{Binding Draft.Mail.SubjectPrefix, UpdateSourceTrigger=PropertyChanged}" />
                                     </StackPanel>
                                 </Grid>
-                                <DockPanel Style="{StaticResource Row}" Margin="0,8,0,3"><TextBlock Style="{StaticResource RowLabel}" Text="Ping timeout (ms)" /><TextBox Style="{StaticResource Number}" Text="{Binding Draft.Watchdog.PingTimeoutMs, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="HTTP timeout (seconds)" /><TextBox Style="{StaticResource Number}" Text="{Binding Draft.Watchdog.HttpTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
-                                <StackPanel Orientation="Horizontal" Margin="0,8,0,6">
-                                    <Button Content="Test targets now" Command="{Binding TestTargetsCommand}" />
-                                    <TextBlock Text="{Binding TargetSummary}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                <StackPanel Style="{StaticResource Field}">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Recipients (one per line)" />
+                                    <TextBox Text="{Binding MailToText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="62" VerticalScrollBarVisibility="Auto" />
                                 </StackPanel>
-                                <DataGrid ItemsSource="{Binding TargetResults}" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column"
-                                          MinHeight="60" MaxHeight="190" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#E5E5E5">
-                                    <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Kind" Binding="{Binding Kind}" Width="55" />
-                                        <DataGridTextColumn Header="Target" Binding="{Binding Target}" Width="2*" />
-                                        <DataGridTextColumn Header="Result" Binding="{Binding Result}" Width="60" />
-                                        <DataGridTextColumn Header="Time" Binding="{Binding Time}" Width="70" />
-                                        <DataGridTextColumn Header="Detail" Binding="{Binding Detail}" Width="*" />
-                                    </DataGrid.Columns>
-                                </DataGrid>
-                            </StackPanel>
-                        </GroupBox>
-
-                        <GroupBox Header="Rules">
-                            <StackPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Check every (seconds)" /><TextBox Style="{StaticResource Number}" Text="{Binding Draft.Watchdog.CheckIntervalSeconds, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Failed checks until outage" /><TextBox Style="{StaticResource Number}" Text="{Binding Draft.Watchdog.FailThreshold, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Retry after a failure (seconds)" /><TextBox Style="{StaticResource Number}" Text="{Binding Draft.Watchdog.RetryIntervalSeconds, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Wait after a restart (seconds)" /><TextBox Style="{StaticResource Number}" Text="{Binding Draft.Watchdog.BootWaitSeconds, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Max. restarts per hour" /><TextBox Style="{StaticResource Number}" Text="{Binding Draft.Watchdog.MaxCyclesPerHour, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
-                            </StackPanel>
-                        </GroupBox>
-
-                        <GroupBox Header="Quiet windows (daily; no checks, no restart, no mails)">
-                            <StackPanel>
-                                <TextBox Text="{Binding QuietWindowsText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="60" VerticalScrollBarVisibility="Auto" />
-                                <TextBlock Style="{StaticResource Hint}" Text="One window per line as HH:mm-HH:mm, for example 04:00-04:10 for a scheduled router restart. The end is not part of the window; windows may span midnight." />
-                            </StackPanel>
-                        </GroupBox>
-
-                        <GroupBox Header="Testing">
-                            <StackPanel>
-                                <CheckBox Content="Test mode: everything runs for real, but the plug is never switched" IsChecked="{Binding Draft.Watchdog.TestMode}" />
-                                <CheckBox Content="Simulate an outage (only in test mode): every check fails, to try out the whole sequence" IsChecked="{Binding Draft.Watchdog.SimulateOutage}" />
-                            </StackPanel>
-                        </GroupBox>
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
-
-            <!-- ============================ Mail ============================ -->
-            <TabItem Header="Mail">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel IsEnabled="{Binding CanEdit}">
-                        <GroupBox Header="Mail server">
-                            <StackPanel>
-                                <CheckBox Content="Send mail notifications" IsChecked="{Binding Draft.Mail.Enabled}" />
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="SMTP server" /><TextBox Text="{Binding Draft.Mail.Host, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Port" /><TextBox Style="{StaticResource Number}" Text="{Binding Draft.Mail.Port, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Encryption" /><ComboBox ItemsSource="{Binding SecurityModes}" SelectedItem="{Binding Draft.Mail.Security}" Width="200" HorizontalAlignment="Left" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="" /><TextBlock Style="{StaticResource Hint}" Text="Usually 587 with StartTls or 465 with SslOnConnect; internal relays often use 25 with None." /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="User name" /><TextBox Text="{Binding Draft.Mail.Username, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Password" /><PasswordBox x:Name="MailPassword" PasswordChanged="MailPassword_Changed" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}">
-                                    <TextBlock Style="{StaticResource RowLabel}" Text="" />
-                                    <StackPanel>
-                                        <TextBlock Style="{StaticResource Hint}" Text="{Binding MailPasswordHint}" />
-                                        <CheckBox Content="Remove the stored password" IsChecked="{Binding ClearMailPassword}" />
-                                        <TextBlock Style="{StaticResource Hint}" Text="Leave user name and password empty for a relay without login." />
-                                    </StackPanel>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Left" Content="Send test mail" Command="{Binding SendTestMailCommand}" />
+                                    <TextBlock Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="4,0,0,0" Text="Uses the values on this page, saved or not." />
                                 </DockPanel>
-                                <CheckBox Content="Accept invalid certificates (only for internal relays with a self-signed certificate)" IsChecked="{Binding Draft.Mail.IgnoreCertificateErrors}" />
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Timeout (seconds)" /><TextBox Style="{StaticResource Number}" Text="{Binding Draft.Mail.TimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
                             </StackPanel>
                         </GroupBox>
-
-                        <GroupBox Header="Message">
-                            <StackPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Sender address" /><TextBox Text="{Binding Draft.Mail.From, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Recipients (one per line)" VerticalAlignment="Top" /><TextBox Text="{Binding MailToText, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="60" VerticalScrollBarVisibility="Auto" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Subject prefix" /><TextBox Text="{Binding Draft.Mail.SubjectPrefix, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
-                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                                    <Button Content="Send test mail" Command="{Binding SendTestMailCommand}" />
-                                    <TextBlock Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0" Text="Uses the values on this page, saved or not." />
-                                </StackPanel>
-                            </StackPanel>
-                        </GroupBox>
-
-                        <GroupBox Header="Send a mail when">
+                        <GroupBox Grid.Row="2" Header="Send a mail when">
                             <StackPanel>
                                 <CheckBox Content="the router was restarted" IsChecked="{Binding Draft.Mail.NotifyOnReset}" />
-                                <CheckBox Content="the internet is back (with the duration of the outage)" IsChecked="{Binding Draft.Mail.NotifyOnRecovery}" />
-                                <CheckBox Content="the router could not be restarted (plug unreachable, limit reached)" IsChecked="{Binding Draft.Mail.NotifyOnProblem}" />
+                                <CheckBox Content="the internet is back (with the outage duration)" IsChecked="{Binding Draft.Mail.NotifyOnRecovery}" />
+                                <CheckBox Content="the router could not be restarted" IsChecked="{Binding Draft.Mail.NotifyOnProblem}"
+                                          ToolTip="For example because the plug is unreachable or the limit of restarts per hour is reached." />
+                                <TextBlock Style="{StaticResource Hint}" Margin="0,8,0,8" Text="Unsent mails wait until the internet is back." />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Style="{StaticResource FieldLabel}" Text="Retry every (seconds)" />
+                                        <TextBox Text="{Binding Draft.Mail.RetryIntervalSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Style="{StaticResource FieldLabel}" Text="Discard after (days)" />
+                                        <TextBox Text="{Binding Draft.Mail.MaxAgeDays, UpdateSourceTrigger=PropertyChanged}" />
+                                    </StackPanel>
+                                </Grid>
                             </StackPanel>
                         </GroupBox>
-
-                        <GroupBox Header="Queue (mails wait on disk while the internet is down)">
-                            <StackPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Retry every (seconds)" /><TextBox Style="{StaticResource Number}" Text="{Binding Draft.Mail.RetryIntervalSeconds, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
-                                <DockPanel Style="{StaticResource Row}"><TextBlock Style="{StaticResource RowLabel}" Text="Discard after (days)" /><TextBox Style="{StaticResource Number}" Text="{Binding Draft.Mail.MaxAgeDays, UpdateSourceTrigger=PropertyChanged}" /></DockPanel>
-                            </StackPanel>
-                        </GroupBox>
-                    </StackPanel>
-                </ScrollViewer>
+                    </Grid>
+                </Grid>
             </TabItem>
 
             <!-- ============================ Log ============================ -->
-            <TabItem Header="Log" IsSelected="{Binding IsLogVisible, Mode=OneWayToSource}">
-                <DockPanel>
-                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
-                        <Button Content="Refresh" Command="{Binding RefreshLogCommand}" />
-                        <CheckBox Content="Refresh automatically" IsChecked="{Binding AutoRefreshLog}" VerticalAlignment="Center" />
-                    </StackPanel>
-                    <TextBox x:Name="LogBox" Text="{Binding LogText, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" FontSize="12"
-                             TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                             TextChanged="Log_TextChanged" />
-                </DockPanel>
+            <TabItem Header="Log" Tag="&#xE8A5;" IsSelected="{Binding IsLogVisible, Mode=OneWayToSource}">
+                <GroupBox Header="Service log">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <Button DockPanel.Dock="Left" Content="Refresh" Command="{Binding RefreshLogCommand}" />
+                            <CheckBox DockPanel.Dock="Left" Content="Refresh automatically" IsChecked="{Binding AutoRefreshLog}" VerticalAlignment="Center" Margin="4,0,12,0" />
+                            <TextBlock Style="{StaticResource Hint}" Margin="0" VerticalAlignment="Center" HorizontalAlignment="Right" TextWrapping="NoWrap"
+                                       TextTrimming="CharacterEllipsis" Text="{Binding LogPathText}" ToolTip="{Binding LogPathText}" />
+                        </DockPanel>
+                        <TextBox x:Name="LogBox" Text="{Binding LogText, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" FontSize="12"
+                                 TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                 TextChanged="Log_TextChanged" />
+                    </DockPanel>
+                </GroupBox>
             </TabItem>
         </TabControl>
     </DockPanel>
