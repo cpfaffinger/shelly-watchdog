@@ -40,6 +40,8 @@ public sealed class MainViewModel : ObservableObject
         PowerCycleCommand = new AsyncCommand(() => SwitchAsync(ShellySwitchAction.PowerCycle), () => CanEdit && !IsBusy);
         SendTestMailCommand = new AsyncCommand(SendTestMailAsync, () => CanEdit && !IsBusy);
         RefreshLogCommand = new AsyncCommand(() => RefreshLogAsync(quiet: false), () => IsConnected);
+        CheckUpdateCommand = new AsyncCommand(CheckUpdateAsync, () => !_checkingUpdate);
+        InstallUpdateCommand = new AsyncCommand(InstallUpdateAsync, () => UpdateAvailable && IsElevated && !IsBusy);
 
         // WPF asks after every input whether buttons are still available: the moment to compare with the stored settings.
         // The event only keeps a weak reference, hence the field.
@@ -78,6 +80,8 @@ public sealed class MainViewModel : ObservableObject
     public ICommand PowerCycleCommand { get; }
     public ICommand SendTestMailCommand { get; }
     public ICommand RefreshLogCommand { get; }
+    public ICommand CheckUpdateCommand { get; }
+    public ICommand InstallUpdateCommand { get; }
 
     // ------------------------------------------------------------------
     // Service and status
@@ -242,6 +246,7 @@ public sealed class MainViewModel : ObservableObject
             RaiseStatus();
 
             if (status != null && !_settingsLoaded) await LoadSettingsAsync();
+            if (DateTime.Now >= _nextUpdateCheck) _ = CheckUpdateAsync();
             if (status != null && AutoRefreshLog && IsLogVisible) await RefreshLogAsync(quiet: true);
         }
         finally
@@ -659,6 +664,86 @@ public sealed class MainViewModel : ObservableObject
             if (!quiet) Say($"Could not read the log: {ex.Message}", error: true);
         }
     }
+
+    // ------------------------------------------------------------------
+    // Updates
+    // ------------------------------------------------------------------
+    private DateTime _nextUpdateCheck = DateTime.MinValue;
+    private bool _checkingUpdate;
+    private UpdateInfo? _update;
+
+    /// <summary>A newer version than this one is published.</summary>
+    public bool UpdateAvailable => _update != null;
+
+    public string UpdateText => _update is not { } u ? ""
+        : IsElevated ? $"Version {u.Version} can be installed now."
+        : $"Version {u.Version} is available. Restart as administrator to install it.";
+
+    public string VersionLine => $"Version {AppVersion}";
+
+    private string _updateStatus = "";
+    /// <summary>Result of the last check, shown below the version.</summary>
+    public string UpdateStatus
+    {
+        get => _updateStatus;
+        private set { if (Set(ref _updateStatus, value)) Raise(nameof(HasUpdateStatus)); }
+    }
+    public bool HasUpdateStatus => UpdateStatus.Length > 0;
+
+    private string? _updateProblem;
+    /// <summary>Why the last check failed (tooltip).</summary>
+    public string? UpdateProblem { get => _updateProblem; private set => Set(ref _updateProblem, value); }
+
+    /// <summary>Asks GitHub for the latest release. Runs at start, every few hours, and on demand.</summary>
+    private async Task CheckUpdateAsync()
+    {
+        if (_checkingUpdate) return;
+        _checkingUpdate = true;
+        _nextUpdateCheck = DateTime.Now.AddHours(6);
+        UpdateStatus = "Checking for updates ...";
+        try
+        {
+            var latest = await Updater.FindLatestAsync();
+            var current = Updater.ParseVersion(AppVersion);
+            _update = latest != null && current != null && latest.Version > current ? latest : null;
+            UpdateStatus = _update != null ? "" : $"Up to date (checked {DateTime.Now:HH:mm})";
+            UpdateProblem = null;
+        }
+        catch (Exception ex)
+        {
+            // Often simply no internet, which is what this program is for: try again soon, keep what is known
+            _nextUpdateCheck = DateTime.Now.AddMinutes(15);
+            UpdateStatus = "Update check not possible";
+            UpdateProblem = ex.Message;
+        }
+        finally
+        {
+            _checkingUpdate = false;
+            Raise(nameof(UpdateAvailable));
+            Raise(nameof(UpdateText));
+            CommandManager.InvalidateRequerySuggested();
+        }
+    }
+
+    private Task InstallUpdateAsync() => RunAsync("Preparing the update", async () =>
+    {
+        if (_update is not { } update) return;
+        if (!Confirm($"Download and install version {update.Version} now?\n\n" +
+                     "The service is restarted during the update and this window closes. " +
+                     "Open ShellyWatchdog again when the setup has finished."))
+        {
+            Say("Update cancelled.");
+            return;
+        }
+
+        var folder = Updater.PrepareFolder();
+        var progress = new Progress<double>(p => Say($"Downloading version {update.Version} ... {p:P0}"));
+        // The file stays open (and so unchangeable) from the checksum test until the setup runs
+        using var setup = await Updater.DownloadVerifiedAsync(update, folder, progress);
+        Say($"Starting the setup of version {update.Version} ...");
+        Updater.StartSetup(setup);
+        Application.Current.Shutdown();
+    });
 
     // ------------------------------------------------------------------
     // Formatting

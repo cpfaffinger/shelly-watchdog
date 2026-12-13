@@ -73,6 +73,7 @@
             </DockPanel>
         </Border>
 
+        <Grid>
         <TabControl Style="{StaticResource Navigation}" Padding="18,16">
 
             <!-- ============================ Overview ============================ -->
@@ -535,5 +536,25 @@
                 </GroupBox>
             </TabItem>
         </TabControl>
+
+        <!--
+            Update notice and version, in the free space below the list of pages (which is 214 wide).
+            Outside the TabControl so that screen readers and UI automation see it.
+        -->
+        <StackPanel HorizontalAlignment="Left" VerticalAlignment="Bottom" Width="186" Margin="14,0,0,10">
+            <Border Background="#E8F1FB" BorderBrush="#B7D3F2" BorderThickness="1" CornerRadius="6" Padding="10,8,10,10" Margin="0,0,0,10"
+                    Visibility="{Binding UpdateAvailable, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel>
+                    <TextBlock Text="Update available" FontWeight="SemiBold" />
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,2,0,8" Text="{Binding UpdateText}" />
+                    <Button Content="Install update" Command="{Binding InstallUpdateCommand}" Style="{StaticResource Primary}" Margin="0" />
+                </StackPanel>
+            </Border>
+            <TextBlock Style="{StaticResource Hint}" Margin="2,0,0,0" Text="{Binding VersionLine}" />
+            <TextBlock Style="{StaticResource Hint}" Margin="2,0,0,2" Text="{Binding UpdateStatus}" ToolTip="{Binding UpdateProblem}"
+                       Visibility="{Binding HasUpdateStatus, Converter={StaticResource BoolToVisibility}}" />
+            <Button Style="{StaticResource Link}" Margin="2,0,0,0" Content="Check for updates" Command="{Binding CheckUpdateCommand}" />
+        </StackPanel>
+        </Grid>
     </DockPanel>
 </Window>

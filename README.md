@@ -16,7 +16,7 @@ Windows service that monitors the internet connection and, on a confirmed outage
 1. Download the latest `ShellyWatchdog-x.y.z-setup.exe` from [Releases](../../releases) and run it.
 2. Open **ShellyWatchdog** from the start menu, click **Restart as administrator**, and set up the plug (see below).
 
-The setup checks whether the **.NET 10 Desktop Runtime (x64)** is installed and, if not, downloads and installs it first. Then it installs the service and the control app to `C:\Program Files\ShellyWatchdog`. The service starts automatically (delayed) with Windows and restarts itself after a crash. To update, run the newer setup; settings, log and mail queue are kept.
+The setup checks whether the **.NET 10 Desktop Runtime (x64)** is installed and, if not, downloads and installs it first. Then it installs the service and the control app to `C:\Program Files\ShellyWatchdog`. The service starts automatically (delayed) with Windows and restarts itself after a crash. To update, use **Install update** in the control app (see [Updates](#updates)) or run the newer setup; settings, log and mail queue are kept.
 
 Good to know:
 
@@ -41,6 +41,15 @@ The app runs in your own session and talks to the service over a local named pip
 Every page fits into the window without scrolling. **Apply changes** saves everything; the service uses the new values at once, without a restart. The test buttons work with what is on screen, so you can try a plug or a mail server before saving. Passwords are never sent to the app: leave a password field empty to keep the stored one.
 
 Switching the plug from the app is logged, and the service then waits for the router to come back instead of treating the reboot as an outage.
+
+### Updates
+
+The control app asks GitHub for the latest release of this project when it starts and every few hours while it is open. If there is a newer version, a notice appears below the list of pages. **Install update** (only as administrator) downloads the setup, checks it and runs it; the service is restarted, settings, log and mail queue are kept. The window closes for the update: open ShellyWatchdog again when the setup has finished.
+
+- The setup is downloaded into `C:\ProgramData\ShellyWatchdog\updates`, which only administrators can write to, and is started only if its size and SHA-256 checksum match what GitHub reports for the release.
+- Setup and MSI are not signed. The check proves that the file is the one published in this project's release; it cannot prove who published it. Whoever can publish releases here decides what the update installs.
+- The only data sent is the request to `api.github.com` and the download from `github.com`. The service itself never contacts GitHub. Without internet the check is simply repeated later.
+- Nothing is installed on its own: an update always needs the click on **Install update**.
 
 ## Settings
 
