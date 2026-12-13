@@ -75,6 +75,7 @@ public sealed class Worker : BackgroundService
         var resetsInOutage = 0;
         var outageConfirmed = false;
         var problemNotified = false;          // only one problem mail per outage
+        string? lastProblem = null;           // why the router could not be restarted during this outage
         var inQuietWindow = false;
 
         try
@@ -117,6 +118,7 @@ public sealed class Worker : BackgroundService
                     resetsInOutage = 0;
                     outageConfirmed = false;
                     problemNotified = false;
+                    lastProblem = null;
                     _state.Update(s =>
                     {
                         s.Phase = WatchdogPhase.QuietWindow;
@@ -146,7 +148,9 @@ public sealed class Worker : BackgroundService
 
                 if (online)
                 {
-                    if (fails > 0 || lastResetAt != null)
+                    // "fails" starts again at 0 after every restart attempt, so a confirmed outage counts as well
+                    var wasDown = fails > 0 || outageConfirmed;
+                    if (wasDown)
                     {
                         Log("INFO", "Internet reachable again.");
                     }
@@ -155,18 +159,20 @@ public sealed class Worker : BackgroundService
                         _logger.LogDebug("Internet OK");
                     }
 
-                    if (lastResetAt != null && outageSince != null)
+                    // The end of every confirmed outage is reported, also when the router could not be
+                    // restarted (plug unreachable, limit reached) and the internet came back by itself
+                    if (outageConfirmed && outageSince != null)
                     {
                         Log("INFO", $"Outage lasted {FormatDuration(checkedAt - outageSince.Value)}.");
                         if (mailOpt.NotifyOnRecovery)
                         {
                             QueueMail(o, mailOpt, "Internet reachable again",
-                                RecoveryBody(outageSince.Value, lastResetAt.Value, checkedAt, resetsInOutage));
+                                RecoveryBody(outageSince.Value, lastResetAt, checkedAt, resetsInOutage, lastProblem));
                         }
                     }
 
                     // Send waiting mails right away
-                    if (fails > 0 || lastResetAt != null) _mail.Trigger();
+                    if (wasDown) _mail.Trigger();
 
                     fails = 0;
                     outageSince = null;
@@ -174,6 +180,7 @@ public sealed class Worker : BackgroundService
                     resetsInOutage = 0;
                     outageConfirmed = false;
                     problemNotified = false;
+                    lastProblem = null;
                 }
                 else
                 {
@@ -211,6 +218,8 @@ public sealed class Worker : BackgroundService
                     outageConfirmed = true;
                     var result = await PowerCycleAsync(o, ct);
                     fails = 0;
+
+                    if (result.Problem != null) lastProblem = result.Problem;
 
                     if (result.Done)
                     {
@@ -513,16 +522,30 @@ public sealed class Worker : BackgroundService
         return sb.ToString();
     }
 
-    private static string RecoveryBody(DateTimeOffset outageSince, DateTimeOffset lastReset, DateTimeOffset back, int resets)
+    private static string RecoveryBody(DateTimeOffset outageSince, DateTimeOffset? lastReset, DateTimeOffset back, int resets,
+        string? lastProblem)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("The internet is reachable again after the router restart.");
-        sb.AppendLine();
-        sb.AppendLine($"Outage since:     {Fmt(outageSince)}");
-        sb.AppendLine($"Last restart:     {Fmt(lastReset)}");
-        sb.AppendLine($"Reachable again:  {Fmt(back)}");
-        sb.AppendLine($"Outage duration:  {FormatDuration(back - outageSince)}");
-        sb.AppendLine($"Restarts needed:  {resets}");
+        if (lastReset is { } reset)
+        {
+            sb.AppendLine("The internet is reachable again after the router restart.");
+            sb.AppendLine();
+            sb.AppendLine($"Outage since:     {Fmt(outageSince)}");
+            sb.AppendLine($"Last restart:     {Fmt(reset)}");
+            sb.AppendLine($"Reachable again:  {Fmt(back)}");
+            sb.AppendLine($"Outage duration:  {FormatDuration(back - outageSince)}");
+            sb.AppendLine($"Restarts needed:  {resets}");
+        }
+        else
+        {
+            // The outage ended although the router could not be restarted
+            sb.AppendLine("The internet is reachable again. ShellyWatchdog did not restart the router.");
+            sb.AppendLine();
+            sb.AppendLine($"Outage since:     {Fmt(outageSince)}");
+            sb.AppendLine($"Reachable again:  {Fmt(back)}");
+            sb.AppendLine($"Outage duration:  {FormatDuration(back - outageSince)}");
+            if (lastProblem != null) sb.AppendLine($"No restart:       {lastProblem}");
+        }
         return sb.ToString();
     }
 
